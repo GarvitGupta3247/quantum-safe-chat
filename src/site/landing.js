@@ -4,7 +4,7 @@
 // CSP note: no style attributes. Stagger delays are literal Tailwind classes ([--d:120ms]) so
 // Tailwind can see them; scroll-linked values are written through the CSSOM.
 import { about, algorithms, cycle, faq, features, footer, hero, how, intro, nav, site } from './content.js';
-import { art, faqArt, heroScene, howIcons } from './art.js';
+import { algoArt, art, faqArt, heroScene, howIcons } from './art.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -25,6 +25,23 @@ const TONE = {
 };
 
 const pad = 'px-16 py-96 md:px-24 lg:px-40 lg:py-160';
+
+// Easings for scroll-scrubbed motion, matching the original's GSAP curves.
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const backOut = (t, s = 1.70158) => 1 + (s + 1) * (t - 1) ** 3 + s * (t - 1) ** 2;
+const power1Out = (t) => 1 - (1 - t) ** 2;
+const power1InOut = (t) => (t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) ** 2);
+/** CSS linear() samples of GSAP's elastic.out(amplitude, period), for the footer logo's spring. */
+function elasticOut(amplitude = 1.2, period = 0.35, steps = 48) {
+  const s = (period / (2 * Math.PI)) * Math.asin(1 / amplitude);
+  const pts = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const y = t === 0 ? 0 : amplitude * 2 ** (-10 * t) * Math.sin(((t - s) * 2 * Math.PI) / period) + 1;
+    pts.push(y.toFixed(4));
+  }
+  return `linear(${pts.join(', ')})`;
+}
 const eyebrow = 'text-18 font-medium uppercase leading-100';
 // Orange scribble that draws in behind a nav pill's label on hover.
 const scribble = '<svg class="nav-scribble" viewBox="0 0 80 36" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 24 C 10 6, 18 8, 20 18 S 30 34, 38 16 S 52 2, 56 18 S 70 32, 76 10"/></svg>';
@@ -44,8 +61,8 @@ function maskLines(lines, delays = [0, 90, 160, 210, 250, 280, 300]) {
 
 const eyebrowEl = (text) => `<p class="fade-up ${eyebrow}">${esc(text)}</p>`;
 
-function marquee(label, items, { cls = '', speed = 'normal' } = {}) {
-  return `<div class="marquee ${cls}" data-speed="${speed}"><span class="sr-only">${esc(label)}</span><div class="marquee-track" aria-hidden="true"><div class="marquee-half">${items}</div><div class="marquee-half">${items}</div></div></div>`;
+function marquee(label, items, { cls = '', speed = 'normal', driven = false } = {}) {
+  return `<div class="marquee ${cls}" data-speed="${speed}"${driven ? ' data-scroll-marquee' : ''}><span class="sr-only">${esc(label)}</span><div class="marquee-track" aria-hidden="true"><div class="marquee-half">${items}</div><div class="marquee-half">${items}</div></div></div>`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -76,8 +93,8 @@ function heroMarkup() {
   return `
   <section id="top" class="relative overflow-hidden bg-hero-blush">
     <div data-reveal="hero" class="relative pt-96 lg:pt-96">
-      <svg class="draw-in hero-loop pointer-events-none absolute -left-48 top-1/3 w-1/3 md:w-1/6 ${D[200]}" viewBox="0 0 220 520" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M-40 30 C 120 20, 200 150, 150 250 C 110 330, 10 320, 30 250 C 50 180, 200 200, 190 330 C 180 440, 80 500, -40 500"/></svg>
-      <svg class="draw-in hero-loop pointer-events-none absolute -right-48 top-1/12 w-1/3 md:w-1/5 ${D[320]}" viewBox="0 0 300 420" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M340 40 C 180 10, 60 90, 70 200 C 80 300, 220 330, 250 240 C 280 150, 160 110, 110 190 C 60 270, 130 390, 340 400"/></svg>
+      <svg class="draw-in hero-loop pointer-events-none absolute -left-48 top-1/3 w-1/3 md:w-1/6 ${D[420]}" viewBox="0 0 220 520" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M-40 30 C 120 20, 200 150, 150 250 C 110 330, 10 320, 30 250 C 50 180, 200 200, 190 330 C 180 440, 80 500, -40 500"/></svg>
+      <svg class="draw-in hero-loop pointer-events-none absolute -right-48 top-1/12 w-1/3 md:w-1/5 ${D[560]}" viewBox="0 0 300 420" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M340 40 C 180 10, 60 90, 70 200 C 80 300, 220 330, 250 240 C 280 150, 160 110, 110 190 C 60 270, 130 390, 340 400"/></svg>
       <div class="relative z-10 mx-auto w-full px-16 lg:w-11/12">
         <h1 class="text-center font-display text-52 font-bold uppercase leading-80 text-signal-orange md:text-80 lg:text-100">${maskLines(hero.lines)}</h1>
         <ul class="mt-24 flex flex-wrap justify-center gap-8 md:mt-0" aria-label="About QuantumSafe Chat">
@@ -94,7 +111,7 @@ function heroMarkup() {
         </svg>
       </div>
     </div>
-    ${marquee(hero.marquee.join(', '), hero.marquee.map((item) => `<span class="flex items-center gap-24 pr-24 font-headline text-18 uppercase leading-120 text-ink-black">${esc(item)}<span aria-hidden="true">•</span></span>`).join(''), { cls: 'relative z-10 bg-signal-orange py-12' })}
+    ${marquee(hero.marquee.join(', '), hero.marquee.map((item) => `<span class="flex items-center gap-24 pr-24 font-headline text-18 uppercase leading-120 text-ink-black">${esc(item)}<span aria-hidden="true">•</span></span>`).join(''), { cls: 'relative z-10 bg-signal-orange py-12', driven: true })}
   </section>`;
 }
 
@@ -111,7 +128,7 @@ function aboutMarkup() {
         <div class="about-copy">
           <p class="about-text font-headline text-32 leading-105 md:text-52 lg:text-64"><span class="sr-only">${esc(about.text)}</span><span aria-hidden="true">${words}</span></p>
           <ul class="about-pills" aria-label="In short">
-            ${about.pills.map((pill, i) => `<li class="about-pill rounded-pill bg-signal-orange px-24 py-12 text-14 font-medium leading-120 text-ink-black" data-pill="${i}" data-shown="false">${esc(pill)}</li>`).join('')}
+            ${about.pills.map((pill, i) => `<li class="about-pill rounded-pill bg-signal-orange px-24 py-12 text-14 font-medium leading-120 text-ink-black" data-pill="${i}">${esc(pill)}</li>`).join('')}
           </ul>
         </div>
       </div>
@@ -120,8 +137,15 @@ function aboutMarkup() {
 }
 
 function showcaseMarkup() {
-  const slides = algorithms.map((algo) => `<div class="slide flex aspect-4/5 flex-col justify-between rounded-slide p-24 ${TONE[algo.tone]}"><span class="font-display text-64 font-bold uppercase leading-80">${esc(algo.short)}</span><span class="text-18 font-medium uppercase leading-120">${esc(algo.name)}</span></div>`).join('');
-  return `<section aria-label="The algorithms inside" class="bg-cream pb-96 lg:pb-160">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow' })}</section>`;
+  // Each algorithm gets its own illustration under its short label. The strip moves only when you
+  // scroll (down drifts left, up drifts right) and the label slides a little against it.
+  const slides = algorithms.map((algo, i) => `
+    <div class="slide algo-slide flex aspect-4/5 flex-col justify-between overflow-hidden rounded-slide p-24 ${TONE[algo.tone]}" data-tone="${algo.tone}" data-slide>
+      <span class="algo-short font-display text-64 font-bold uppercase leading-80" data-slide-label>${esc(algo.short)}</span>
+      <svg viewBox="0 0 400 360" class="feature-art algo-art" aria-hidden="true"><g class="algo-palette">${algoArt[i]()}</g></svg>
+      <span class="text-18 font-medium uppercase leading-120">${esc(algo.name)}</span>
+    </div>`).join('');
+  return `<section aria-label="The algorithms inside" class="bg-cream pb-96 lg:pb-160">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow', driven: true })}</section>`;
 }
 
 // The hover brush: a zigzag stroke that, drawn wide, paints the whole 400x500 card.
@@ -181,7 +205,7 @@ function howMarkup() {
   <section id="how" class="relative overflow-hidden bg-cream ${pad}">
     <svg class="how-path pointer-events-none absolute inset-0 hidden size-full lg:block" viewBox="0 0 1000 2000" preserveAspectRatio="none" aria-hidden="true">
       <path class="how-track" fill="none" vector-effect="non-scaling-stroke" d="${PATH}"/>
-      <path data-service-path class="service-path how-line" pathLength="1" fill="none" vector-effect="non-scaling-stroke" d="${PATH}"/>
+      <path data-service-path class="service-path how-line" fill="none" vector-effect="non-scaling-stroke" d="${PATH}"/>
     </svg>
     <div data-reveal class="relative mb-96 grid gap-16 lg:mb-160 lg:grid-cols-12 lg:gap-24">
       <div class="lg:col-span-3">${eyebrowEl(how.eyebrow)}</div>
@@ -190,8 +214,8 @@ function howMarkup() {
     <ol class="relative flex flex-col gap-64 lg:gap-160">
       ${how.steps.map((step, i) => `
       <li data-reveal class="how-step" data-pos="${i % 3}">
-        <h3 class="how-title font-headline text-52 uppercase leading-85 text-ember-ink md:text-80"><span class="sr-only">Step ${i + 1}: </span>${maskLines([step.title[0]])}<svg viewBox="0 0 80 80" class="pop feature-art how-icon ${D[200]}" aria-hidden="true">${howIcons[i]()}</svg>${maskLines([step.title[1]], [90])}</h3>
-        <p class="pop how-pill rounded-pill hairline border-signal-orange bg-off-white px-16 py-12 text-14 leading-140 text-ember-ink ${D[260]}">${esc(step.text)}</p>
+        <h3 class="how-title font-headline text-52 uppercase leading-85 text-ember-ink md:text-80"><span class="sr-only">Step ${i + 1}: </span>${maskLines([step.title[0]])}<svg viewBox="0 0 80 80" class="feature-art how-icon" data-how-icon aria-hidden="true">${howIcons[i]()}</svg>${maskLines([step.title[1]], [90])}</h3>
+        <p class="how-pill rounded-pill hairline border-signal-orange bg-off-white px-16 py-12 text-14 leading-140 text-ember-ink" data-how-pill>${esc(step.text)}</p>
       </li>`).join('')}
     </ol>
   </section>`;
@@ -293,7 +317,7 @@ function footerMarkup() {
     </div>
     <div class="mt-96 lg:mt-auto">
       <p class="pb-8 text-12 leading-167">© 2026 QuantumSafe Chat · ${esc(footer.note)}</p>
-      <svg viewBox="0 0 1000 150" class="footer-wordmark block w-full fill-cream" role="img" aria-label="${esc(site.name)}"><text x="500" y="146" text-anchor="middle" textLength="1000" lengthAdjust="spacingAndGlyphs" class="font-display font-bold uppercase" font-size="190">${esc(site.name)}</text></svg>
+      <svg viewBox="0 0 1000 150" class="footer-wordmark block w-full fill-cream" data-footer-logo role="img" aria-label="${esc(site.name)}"><text x="500" y="146" text-anchor="middle" textLength="1000" lengthAdjust="spacingAndGlyphs" class="font-display font-bold uppercase" font-size="190">${esc(site.name)}</text></svg>
     </div>
   </footer>`;
 }
@@ -393,35 +417,58 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
   });
   cleanups.push(() => observer.disconnect());
 
-  // About: the stage holds still for a few screens while the paragraph is written in, letter by
-  // letter, behind a short orange "pen tip"; each pill pops in once the writing passes it.
+  // About (the original's pinned "a bit about us"): the stage holds for a fixed scroll distance.
+  // Each letter takes its turn on the same timeline as the original: it swells, tilts and turns
+  // orange, then settles to black, with about twenty letters lit at once so the highlight stays on
+  // a line until you scroll past it. The pills spring in at the same points as the original's.
   const aboutBox = root.querySelector('[data-about]');
   if (aboutBox) {
     const chars = [...aboutBox.querySelectorAll('[data-char]')];
     const pills = [...aboutBox.querySelectorAll('[data-pill]')];
-    const marks = [0.3, 0.6, 0.9];
-    const TIP = 8;
+    const tilt = chars.map(() => Math.round((Math.random() * 8 - 4) * 10) / 10);
+    const SPAN = 85;      // timeline units over which letters start
+    const LIFE = 7;       // units each letter spends lit (3.5 up, 3.5 down)
+    const END = 102;      // last pill finishes here
+    const PILLS = [35, 72, 96];
     if (reduced) {
       aboutBox.dataset.static = 'true';
       chars.forEach((ch) => { ch.dataset.state = 'read'; });
-      pills.forEach((pill) => { pill.dataset.shown = 'true'; });
+      pills.forEach((pill) => { pill.style.opacity = '1'; });
     } else {
-      aboutBox.style.height = '300svh';
-      let last = -1;
+      const pin = () => (window.innerWidth < 480 ? 1150 : window.innerWidth < 992 ? 1550 : 2200);
+      const size = () => { aboutBox.style.height = `calc(100svh + ${pin()}px)`; };
+      size();
+      window.addEventListener('resize', size);
+      cleanups.push(() => window.removeEventListener('resize', size));
+      const lastU = chars.map(() => NaN);
       updaters.push(() => {
         const rect = aboutBox.getBoundingClientRect();
         const span = rect.height - window.innerHeight;
-        const p = span > 0 ? Math.min(1, Math.max(0, -rect.top / span)) : 1;
-        const head = Math.round(p * (chars.length + TIP));
-        if (head === last) return;
-        last = head;
+        const T = (span > 0 ? clamp01(-rect.top / span) : 1) * END;
         chars.forEach((ch, i) => {
-          const ahead = head - i; // how far the pen has passed this letter
-          if (ahead >= TIP) { ch.dataset.state = 'read'; ch.style.color = ''; }
-          else if (ahead > 0) { ch.dataset.state = 'tip'; ch.style.color = `color-mix(in srgb, var(--color-signal-orange) ${Math.round(100 - (ahead / TIP) * 100)}%, var(--color-ink-black))`; }
-          else { ch.dataset.state = 'unread'; ch.style.color = ''; }
+          const u = clamp01((T - (i / chars.length) * SPAN) / LIFE);
+          if (u === lastU[i]) return;
+          lastU[i] = u;
+          if (u === 0 || u === 1) {
+            ch.dataset.state = u === 1 ? 'read' : 'unread';
+            ch.style.color = ''; ch.style.transform = ''; ch.style.textShadow = '';
+            return;
+          }
+          ch.dataset.state = 'lit';
+          let glow; let ink;
+          if (u < 0.5) { glow = power1Out(u / 0.5); ink = 0; }
+          else { glow = 1 - power1InOut((u - 0.5) / 0.5); ink = 1 - glow; }
+          const from = ink > 0 ? 'var(--color-ink-black)' : 'var(--color-ember-ink)';
+          ch.style.color = `color-mix(in srgb, var(--color-signal-orange) ${Math.round(glow * 100)}%, ${from})`;
+          ch.style.transform = `scale(${(1 + 0.12 * glow).toFixed(3)}) rotate(${(tilt[i] * glow).toFixed(2)}deg)`;
+          ch.style.textShadow = glow > 0.05 ? `0.6px 0.6px 0 currentColor, -0.6px -0.6px 0 currentColor` : '';
         });
-        pills.forEach((pill, i) => { pill.dataset.shown = String(p >= marks[i]); });
+        pills.forEach((pill, i) => {
+          const t = clamp01((T - PILLS[i]) / 6);
+          const e = t === 0 ? 0 : backOut(t, 2);
+          pill.style.opacity = String(clamp01(t * 3));
+          pill.style.transform = `translateY(${(24 * (1 - e)).toFixed(1)}px) scale(${(0.6 + 0.4 * e).toFixed(3)})`;
+        });
       });
     }
   }
@@ -442,16 +489,67 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
     }
   });
 
-  // The orange path through "How it works", drawn by scroll position.
+  // "How it works": the orange thread is drawn so its tip sits exactly on a fixed line on screen
+  // (60% down), worked out from the path's own geometry each frame, so it never lags the scroll.
+  // As the tip passes a step, the icon pushes the two words apart with an overshoot and the pill
+  // springs out and tilts, like the original (back.out(3.5)). Scrolling back reverses it.
   const path = root.querySelector('[data-service-path]');
-  if (path) {
-    const section = path.closest('section');
-    if (reduced) path.style.strokeDashoffset = '0';
-    else updaters.push(() => {
-      const rect = section.getBoundingClientRect();
-      const vh = window.innerHeight;
-      const progress = Math.min(1, Math.max(0, (vh * 0.7 - rect.top) / (rect.height - vh * 0.2)));
-      path.style.strokeDashoffset = String(1 - progress);
+  const howSection = root.querySelector('#how');
+  const steps = [...root.querySelectorAll('.how-step')].map((step) => ({ step, icon: step.querySelector('[data-how-icon]'), pill: step.querySelector('[data-how-pill]'), last: -1 }));
+  if (reduced) {
+    if (path) path.style.strokeDashoffset = '0';
+  } else if (howSection) {
+    // The SVG is stretched to the section (preserveAspectRatio="none") and its stroke does not
+    // scale, so dashes are measured in screen pixels: sample the path in screen space.
+    let maxY = [];   // furthest-down point reached so far, in viewBox units (0–2000)
+    let along = [];  // on-screen length drawn up to each sample, in px
+    let total = 0;
+    const measure = () => {
+      if (!path || !path.getClientRects().length) { maxY = []; return; }
+      const box = path.ownerSVGElement.getBoundingClientRect();
+      const sx = box.width / 1000;
+      const sy = box.height / 2000;
+      const len = path.getTotalLength();
+      const N = 600;
+      maxY = []; along = [];
+      let prev = null; let acc = 0; let deepest = -Infinity;
+      for (let k = 0; k <= N; k += 1) {
+        const pt = path.getPointAtLength((k / N) * len);
+        if (prev) acc += Math.hypot((pt.x - prev.x) * sx, (pt.y - prev.y) * sy);
+        prev = pt;
+        deepest = Math.max(deepest, pt.y);
+        maxY.push(deepest); along.push(acc);
+      }
+      total = acc;
+      path.style.strokeDasharray = `${total} ${total}`;
+    };
+    measure();
+    const resizeThread = new ResizeObserver(measure);
+    resizeThread.observe(howSection);
+    cleanups.push(() => resizeThread.disconnect());
+    updaters.push(() => {
+      const rect = howSection.getBoundingClientRect();
+      const line = window.innerHeight * 0.6;
+      if (maxY.length) {
+        const target = ((line - rect.top) / rect.height) * 2000;
+        let k = maxY.findIndex((y) => y >= target);
+        if (k === -1) k = maxY.length - 1;
+        const drawn = target <= maxY[0] ? 0 : along[k];
+        path.style.strokeDashoffset = String(total - drawn);
+      }
+      for (const s2 of steps) {
+        const box = s2.step.getBoundingClientRect();
+        const t = clamp01((line - (box.top + box.height * 0.3)) / (window.innerHeight * 0.14));
+        const q = Math.round(t * 1000) / 1000;
+        if (q === s2.last) continue;
+        s2.last = q;
+        const e = q === 0 ? 0 : backOut(q, 3.5);
+        s2.icon.style.width = `${(0.95 * Math.max(0, e)).toFixed(3)}em`;
+        s2.icon.style.transform = `scale(${Math.max(0, e).toFixed(3)})`;
+        s2.icon.style.opacity = String(clamp01(q * 3));
+        s2.pill.style.transform = `scale(${Math.max(0, e).toFixed(3)}) rotate(${(-5 * e).toFixed(2)}deg)`;
+        s2.pill.style.opacity = String(clamp01(q * 3));
+      }
     });
   }
 
@@ -502,6 +600,73 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
         window.scrollTo({ top: top + (span * i) / (n - 1), behavior: 'smooth' });
       }));
     }
+  }
+
+  // Marquees marked data-scroll-marquee move only with the page: scrolling down drifts them left,
+  // scrolling up drifts them back. Slides swell slightly away from the centre (the original's 0.95
+  // to 1 scale) and their short labels slide a touch against the strip.
+  const drivenMarquees = [...root.querySelectorAll('[data-scroll-marquee]')].map((el) => ({
+    el, track: el.querySelector('.marquee-track'), half: el.querySelector('.marquee-half'),
+    slides: [...el.querySelectorAll('[data-slide]')], factor: el.dataset.speed === 'slow' ? 0.5 : 0.8,
+  }));
+  if (!reduced) {
+    drivenMarquees.forEach((m) => { m.el.dataset.driven = 'true'; });
+    updaters.push(() => {
+      for (const m of drivenMarquees) {
+        const width = m.half.offsetWidth;
+        if (!width) continue;
+        const box = m.el.getBoundingClientRect();
+        if (box.bottom < -200 || box.top > window.innerHeight + 200) continue;
+        const x = -((window.scrollY * m.factor) % width);
+        m.track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+        const mid = box.left + box.width / 2;
+        for (const slide of m.slides) {
+          const r = slide.getBoundingClientRect();
+          const off = (r.left + r.width / 2 - mid) / (box.width * 0.45);
+          slide.style.scale = (0.95 + 0.05 * Math.min(1, Math.abs(off))).toFixed(3);
+          const label = slide.querySelector('[data-slide-label]');
+          if (label) label.style.transform = `translateX(${(-off * 24).toFixed(1)}px)`;
+        }
+      }
+    });
+  }
+
+  // Footer logo (the original's "TWO 26"): squashed flat until the footer scrolls in, it stretches
+  // up with the scroll (a little extra when you scroll fast), then springs to full height with an
+  // elastic bounce once you reach the bottom. Scrolling back squashes it again.
+  const logo = root.querySelector('[data-footer-logo]');
+  const footerEl = root.querySelector('footer');
+  if (logo && footerEl && !reduced) {
+    const spring = elasticOut(1.2, 0.35);
+    let scaleY = 0.15;
+    let bounced = false;
+    let lastY = window.scrollY;
+    let lastTime = performance.now();
+    let springAnim = null;
+    logo.style.transformOrigin = '50% 100%';
+    logo.style.transform = 'scaleY(0.15)';
+    updaters.push(() => {
+      const now = performance.now();
+      const velocity = Math.abs(window.scrollY - lastY) / Math.max(1, now - lastTime) * 1000;
+      const down = window.scrollY >= lastY;
+      lastY = window.scrollY; lastTime = now;
+      const rect = footerEl.getBoundingClientRect();
+      const vh = window.innerHeight;
+      const progress = clamp01((vh - rect.top) / Math.max(1, rect.height));
+      if (progress >= 0.9) {
+        if (!bounced) {
+          bounced = true;
+          springAnim?.cancel();
+          springAnim = logo.animate([{ transform: `scaleY(${scaleY})` }, { transform: 'scaleY(1)' }], { duration: 1400, easing: spring, fill: 'forwards' });
+          scaleY = 1;
+        }
+        return;
+      }
+      if (bounced) { bounced = false; springAnim?.cancel(); springAnim = null; }
+      const stretch = Math.min(velocity / 1500, 0.25);
+      scaleY = Math.max(0.15, Math.min(down ? 0.15 + progress * 1.15 + stretch : 0.15 + progress * 0.95, 1.4));
+      logo.style.transform = `scaleY(${scaleY.toFixed(3)})`;
+    });
   }
 
   let frame = 0;

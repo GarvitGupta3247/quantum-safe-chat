@@ -216,3 +216,60 @@ export const howIcons = [
   // Verify: a badge with a tick.
   () => icon(`<path class="a-fill a-line" d="${wobble(40, 40, 28, { waves: 10, depth: 0.08 })}"/><path class="a-line" d="M28 40 L 37 49 L 54 30"/>`),
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Algorithm slide illustrations (400×360), one per entry in content.algorithms. Colours come from
+// the slide's tone (CSS variables), so the same drawing works on orange, black or paper.
+export const algoArt = [
+  // ML-KEM-768: a key sealed inside a two-part capsule (key encapsulation).
+  () => `
+    <g transform="rotate(-18 200 180)">
+      <path class="a-paper a-line" d="M200 110 H 120 a 70 70 0 0 0 0 140 H 200 Z"/>
+      <path class="a-fill a-line" d="M200 110 H 280 a 70 70 0 0 1 0 140 H 200 Z"/>
+      ${key('translate(120 180)', 'a-paper', 0.62)}
+    </g>
+    <path class="a-line" d="M60 320 h 40 M 300 40 h 40 M 320 60 v -40" />`,
+  // ML-DSA-65: a signature squiggle over a lattice, stamped with a seal.
+  () => {
+    const dots = [];
+    for (let y = 60; y <= 300; y += 48) for (let x = 60; x <= 340; x += 56) dots.push(`<circle class="a-ink" cx="${x}" cy="${y}" r="3"/>`);
+    return `${dots.join('')}
+    <path class="a-line" d="M70 230 C 100 150, 130 290, 160 210 S 210 140, 230 220 S 280 260, 320 190"/>
+    <path class="a-fill a-line" d="${wobble(290, 110, 46, { waves: 12, depth: 0.07 })}"/>
+    <path class="a-line" d="M270 110 L 286 126 L 312 96"/>`;
+  },
+  // OPAQUE: the password stays behind a frosted pane; the server only sees a closed eye.
+  () => `
+    <rect class="a-paper a-line" x="60" y="190" width="280" height="80" rx="40"/>
+    ${[110, 150, 190, 230, 270].map((x) => `<circle class="a-ink" cx="${x}" cy="230" r="9"/>`).join('')}
+    <rect class="a-fill a-line" x="180" y="170" width="170" height="120" rx="14" transform="rotate(6 265 230)"/>
+    <path class="a-line" d="M210 210 h 110 M 210 236 h 90 M 210 262 h 100" transform="rotate(6 265 230)"/>
+    <path class="a-line" d="M120 110 Q 180 160 240 110"/>
+    <path class="a-line" d="M138 128 l -10 16 M 180 138 v 18 M 222 128 l 10 16"/>`,
+  // Double Ratchet: two one-way wheels turning each other.
+  () => `
+    <path class="a-fill a-line" d="${ratchet(150, 180, 92, 70, 12)}"/>
+    <circle class="a-paper a-line" cx="150" cy="180" r="26"/>
+    <path class="a-paper a-line" d="${ratchet(282, 230, 64, 48, 9)}"/>
+    <circle class="a-fill a-line" cx="282" cy="230" r="18"/>
+    <path class="a-line" d="M110 60 C 160 30, 220 40, 250 80 M 240 64 l 12 18 l -20 4"/>`,
+  // X25519: an elliptic curve with two points and the chord that adds them.
+  () => `
+    <path class="a-line" d="M40 180 H 360 M 120 40 V 320"/>
+    <path class="a-line" d="M330 40 C 250 90, 220 130, 220 180 C 220 230, 250 270, 330 320"/>
+    <path class="a-fill a-line" d="M120 180 C 120 130, 170 120, 190 150 C 200 165, 200 195, 190 210 C 170 240, 120 230, 120 180 Z"/>
+    <path class="a-line" d="M60 300 L 360 70" stroke-dasharray="2 14"/>
+    <circle class="a-paper a-line" cx="166" cy="211" r="12"/><circle class="a-paper a-line" cx="268" cy="132" r="12"/>`,
+  // AES-256-GCM: the 4×4 state of a block cipher, with an authentication tag.
+  () => {
+    const cells = [];
+    for (let r = 0; r < 4; r += 1) for (let c = 0; c < 4; c += 1) {
+      const filled = (r * 4 + c) % 5 === 1 || (r + c) === 3;
+      cells.push(`<rect class="${filled ? 'a-fill' : 'a-paper'} a-line" x="${80 + c * 52}" y="${70 + r * 52}" width="44" height="44" rx="8"/>`);
+    }
+    return `${cells.join('')}
+    <path class="a-paper a-line" d="M262 250 H 340 L 360 280 L 340 310 H 262 Z"/>
+    <circle class="a-ink" cx="282" cy="280" r="6"/>
+    <path class="a-line" d="M300 280 h 36"/>`;
+  },
+];
