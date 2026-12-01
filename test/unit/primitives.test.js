@@ -206,3 +206,52 @@ test('v0.5 legacy key bundles (2400-byte expanded key) still unlock for the one-
   const bundle = { version: 2, kdf: 'PBKDF2-HMAC-SHA-256', iterations: 600_000, salt: b64(salt), iv: b64(iv), encryptedPrivateKey: b64(encrypted) };
   assert.equal(hex(await unlockLegacyBundle(bundle, password)), hex(secretKey));
 });
+
+test('fallback engine (for runtimes without WebCrypto X25519/Ed25519) is interchangeable with WebCrypto', async (t) => {
+  const { classicalEngines, setClassicalEngineForTests } = await import('../../src/protocol/primitives.js');
+  t.after(() => setClassicalEngineForTests(null));
+  assert.deepEqual(await classicalEngines(), { x25519: 'webcrypto', ed25519: 'webcrypto' }, 'Node has both natively');
+  const message = new TextEncoder().encode('engine switch');
+  for (let i = 0; i < 5; i += 1) {
+    setClassicalEngineForTests('fallback');
+    assert.deepEqual(await classicalEngines(), { x25519: 'javascript', ed25519: 'javascript' });
+    const xa = await x25519Keypair(); const xb = await x25519Keypair();
+    const ea = await ed25519Keypair();
+    const fbShared = await x25519(xa.secretKey, xb.publicKey);
+    const fbSig = await ed25519Sign(message, ea.secretKey);
+    setClassicalEngineForTests('native');
+    assert.equal(hex(await x25519(xb.secretKey, xa.publicKey)), hex(fbShared), 'same X25519 secret across engines');
+    assert.equal(hex(await ed25519Sign(message, ea.secretKey)), hex(fbSig), 'same Ed25519 signature across engines');
+    assert.equal(await ed25519Verify(fbSig, message, ea.publicKey), true);
+    const nativeSig = await ed25519Sign(message, ea.secretKey);
+    setClassicalEngineForTests('fallback');
+    assert.equal(await ed25519Verify(nativeSig, message, ea.publicKey), true);
+    const bad = nativeSig.slice(); bad[3] ^= 1;
+    assert.equal(await ed25519Verify(bad, message, ea.publicKey), false);
+  }
+});
+
+test('fallback engine refuses the same low-order X25519 keys and non-canonical Ed25519 signatures', async (t) => {
+  const { setClassicalEngineForTests } = await import('../../src/protocol/primitives.js');
+  t.after(() => setClassicalEngineForTests(null));
+  setClassicalEngineForTests('fallback');
+  const { secretKey } = await x25519Keypair();
+  for (const pub of [new Uint8Array(32), Uint8Array.from([1, ...new Array(31).fill(0)]),
+    bytes('e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800'),
+    bytes('5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157'),
+    bytes('ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f')]) {
+    await assert.rejects(x25519(secretKey, pub), (e) => e.code === 'bad_dh', hex(pub));
+  }
+  // S >= L (malleable signature) must be refused, as strict RFC 8032 / WebCrypto does.
+  const e = await ed25519Keypair();
+  const message = new TextEncoder().encode('malleability');
+  const sig = await ed25519Sign(message, e.secretKey);
+  const L = (1n << 252n) + 27742317777372353535851937790883648493n;
+  let s = 0n; for (let i = 63; i >= 32; i -= 1) s = (s << 8n) | BigInt(sig[i]);
+  s += L; const forged = sig.slice();
+  for (let i = 32; i < 64; i += 1) { forged[i] = Number(s & 0xffn); s >>= 8n; }
+  for (const mode of ['fallback', 'native']) {
+    setClassicalEngineForTests(mode);
+    assert.equal(await ed25519Verify(forged, message, e.publicKey), false, `${mode} rejects S + L`);
+  }
+});

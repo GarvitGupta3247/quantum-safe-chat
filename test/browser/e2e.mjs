@@ -58,9 +58,29 @@ const PW = { alice: 'violet-harbor-sunrise-71', bob: 'granite-meadow-lantern-38'
 const problems = [];
 const outbound = [];
 
-async function newUser(name) {
+async function newUser(name, { oldWebView = false } = {}) {
   const context = await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: TLS });
   const page = await context.newPage();
+  if (oldWebView) {
+    // Behave like an Android WebView older than ~137: WebCrypto refuses X25519 and Ed25519, so the
+    // app must fall back to its JavaScript engine for them and still interoperate.
+    await page.addInitScript(() => {
+      const subtle = globalThis.crypto.subtle;
+      const curve = (alg) => ['X25519', 'Ed25519'].includes(typeof alg === 'string' ? alg : alg?.name);
+      globalThis.__refusedCurveCalls = 0;
+      for (const method of ['generateKey', 'importKey', 'deriveBits', 'sign', 'verify']) {
+        const original = subtle[method].bind(subtle);
+        subtle[method] = (...args) => {
+          const alg = method === 'importKey' ? args[2] : args[0];
+          if (curve(alg)) {
+            globalThis.__refusedCurveCalls += 1;
+            return Promise.reject(new DOMException('Algorithm not supported', 'NotSupportedError'));
+          }
+          return original(...args);
+        };
+      }
+    });
+  }
   if (TLS) {
     const cdp = await context.newCDPSession(page);
     await cdp.send('Network.enable');
@@ -96,7 +116,7 @@ let exitCode = 0;
 try {
   console.log(`E2E using ${executablePath}`);
   const alice = await newUser('alice');
-  const bob = await newUser('bob');
+  const bob = await newUser('bob', { oldWebView: true });
   let timings = {};
 
   await step('register two accounts in separate browser contexts (OPAQUE + key generation in the browser)', async () => {
@@ -120,6 +140,11 @@ try {
     await bob.page.fill('#messageInput', 'reply from bob');
     await bob.page.press('#messageInput', 'Enter');
     await alice.page.waitForSelector('.bubble:has-text("reply from bob")', { timeout: 30000 });
+  });
+
+  await step('bob (simulated old WebView, no WebCrypto X25519/Ed25519) used the JavaScript fallback', async () => {
+    assert.ok(await bob.page.evaluate(() => globalThis.__refusedCurveCalls) > 0, 'the app tried WebCrypto first');
+    assert.equal(await alice.page.evaluate(() => globalThis.__refusedCurveCalls), undefined, 'alice was unmodified');
   });
 
   await step('safety numbers match on both sides and can be marked verified', async () => {

@@ -132,7 +132,7 @@ operation goes through one module, `src/protocol/primitives.js`:
 | --- | --- | --- |
 | ML-KEM-768 (FIPS 203) | `mlkem-wasm` 0.0.7: WebAssembly build of PQCA **mlkem-native** | 64-byte seed (d‖z) |
 | ML-DSA-65 (FIPS 204) | `mldsa-wasm` 0.0.4: WebAssembly build of PQCA **mldsa-native** | 32-byte seed (ξ) |
-| X25519, Ed25519 | The browser's / Node's native **WebCrypto** (BoringSSL, NSS or OpenSSL) | 32 bytes, as before |
+| X25519, Ed25519 | The browser's / Node's native **WebCrypto** (BoringSSL, NSS or OpenSSL); `@noble/curves` where the runtime lacks it (see below) | 32 bytes, as before |
 
 Before this, all four ran in pure JavaScript (`@noble/*`), where BigInt arithmetic and JIT
 optimisation make no timing promises. mlkem-native and mldsa-native are written to be constant-time
@@ -149,6 +149,14 @@ are recognised by length and still handled by `@noble/post-quantum` until they a
 (SHA-2, HKDF) and AES-GCM via WebCrypto are unchanged. A side benefit: generating keys during
 registration is roughly 40% faster in the browser test.
 
+WebCrypto only gained X25519 and Ed25519 recently (Chrome and Android WebView 133–137, Safari 17,
+Firefox 129–130). On first use each curve is probed with a known-answer test; if the runtime lacks
+it or disagrees with the reference, that curve uses `@noble/curves` (pure JavaScript, the previous
+engine) for that page load. Both engines give byte-identical keys and signatures (both refuse
+malleable Ed25519 signatures with S ≥ L), so switching engines needs no migration and peers
+cannot tell which is in use. A device on the fallback has the old timing exposure for those two
+curves only; updating Android System WebView / the browser removes it.
+
 ## 3. Properties: what comes from where
 
 | Property | Mechanism | Source |
@@ -163,8 +171,8 @@ registration is roughly 40% faster in the browser test.
 | Transport confidentiality of metadata, cookie, client code | TLS | **Deployment configuration** (§6.1) |
 
 ## 4. Verified by automated tests
-`npm test` (77 tests, Node), `npm run test:browser` (9 steps, real Chrome) and
-`npm run test:browser:tls` (the same 9 steps over post-quantum HTTPS/WSS, plus a 10th). Highlights,
+`npm test` (79 tests, Node), `npm run test:browser` (10 steps, real Chrome) and
+`npm run test:browser:tls` (the same 10 steps over post-quantum HTTPS/WSS, plus an 11th). Highlights,
 each run against the real server and real `ChatClient` code paths:
 * **NIST known-answer tests** (`test/unit/acvp.test.js`, `npm run test:acvp`): 198 ACVP vectors from
   usnistgov/ACVP-Server (commit c719d09), filtered to ML-KEM-768 and ML-DSA-65
@@ -181,7 +189,10 @@ each run against the real server and real `ChatClient` code paths:
   marks invalid is refused; decapsulation (valid and forged ciphertexts) and signatures are
   cross-checked against `@noble/post-quantum` in both directions; WebCrypto X25519/Ed25519 output
   is byte-identical to `@noble/curves`; low-order X25519 keys are refused; legacy expanded keys
-  still sign, decapsulate and unlock.
+  still sign, decapsulate and unlock; the JavaScript fallback for X25519/Ed25519 is interchangeable
+  with WebCrypto and refuses the same low-order keys and malleable signatures. In the browser test
+  one user runs with WebCrypto X25519/Ed25519 disabled (like an old Android WebView) and chats
+  normally with a user who has them.
 * **Post-quantum TLS** (`test/integration/pq-tls.test.js`): the server's HTTPS mode negotiates
   `X25519MLKEM768` over TLS 1.3 (read from OpenSSL's own client), falls back to classical groups
   for older clients unless `pqOnly`, refuses TLS 1.2 and sets `Secure` cookies; the TLS browser run
@@ -234,7 +245,8 @@ each run against the real server and real `ChatClient` code paths:
    for legacy keys, is self-audited only; `@noble/hashes` has had independent audits; the OPAQUE
    WASM build wraps the `opaque-ke` crate. The hybrid constructions limit, but do not eliminate,
    this risk. Timing: secret-key public-key operations no longer run in JavaScript (§2.6), but
-   WebAssembly gives no formal constant-time guarantee, legacy expanded keys still use the
+   WebAssembly gives no formal constant-time guarantee, runtimes without WebCrypto X25519/Ed25519
+   use the JavaScript fallback for those curves, legacy expanded keys still use the
    JavaScript engine, and HKDF/SHA-2 remain in JavaScript (they process no data whose timing is
    known to depend on secrets in a useful way, but this was not measured).
 9. **No independent review** of this protocol composition or implementation has been performed.
