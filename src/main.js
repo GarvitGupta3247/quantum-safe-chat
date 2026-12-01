@@ -1,5 +1,5 @@
 import './style.css';
-import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { kemDecapsulate, kemEncapsulate, kemKeypair } from './protocol/primitives.js';
 import { ChatClient } from './protocol/client.js';
 import { MAX_TEXT_LENGTH } from './protocol/envelope.js';
 import { checkPassword, PASSWORD_MIN_LENGTH } from './protocol/password.js';
@@ -622,10 +622,10 @@ function summarizeSamples(samples) {
 }
 
 const BENCHMARK_METRICS = [
-  ['kemKeygen', 'ML-KEM-768 key generation (pure JavaScript)'],
-  ['kemEncap', 'ML-KEM-768 encapsulation (pure JavaScript)'],
-  ['kemDecap', 'ML-KEM-768 decapsulation (pure JavaScript)'],
-  ['kemExchange', 'ML-KEM exchange: encap + decap (pure JavaScript)'],
+  ['kemKeygen', 'ML-KEM-768 key generation (WebAssembly)'],
+  ['kemEncap', 'ML-KEM-768 encapsulation (WebAssembly)'],
+  ['kemDecap', 'ML-KEM-768 decapsulation (WebAssembly)'],
+  ['kemExchange', 'ML-KEM exchange: encap + decap (WebAssembly)'],
   ['xKeygen', 'X25519 ephemeral key generation (native Web Crypto)'],
   ['xExport', 'X25519 public-key export (native Web Crypto)'],
   ['xDeriveBoth', 'X25519 derivation, both sides (native Web Crypto)'],
@@ -639,7 +639,7 @@ const BENCHMARK_METRICS = [
 ];
 const KDF_INFO = encoder.encode('QuantumSafeChat Benchmark | ML-KEM-768 | AES-256-GCM');
 const X25519_BENCHMARK_INFO = encoder.encode('QuantumSafeChat Benchmark | X25519 | AES-256-GCM');
-const BENCHMARK_METHODOLOGY = 'Browser-local measurements; no network time. IMPORTANT: ML-KEM-768 runs as pure JavaScript (@noble/post-quantum) while X25519 runs in the browser\'s native Web Crypto implementation, so the comparison measures two different implementation environments, not the intrinsic cost of the algorithms. Native or WASM ML-KEM implementations are typically much faster. ML-KEM exchange = encapsulation + decapsulation. X25519 exchange = ephemeral key generation + raw export + deriveBits at both peers. HKDF timings include both peers. Envelope sizes are JSON/Base64 and exclude chat metadata and framing.';
+const BENCHMARK_METHODOLOGY = `Browser-local measurements; no network time. ML-KEM-768 runs as WebAssembly (mlkem-wasm, built from PQCA's mlkem-native C code) while X25519 runs in the browser's native Web Crypto implementation, so the two still run in different environments and the comparison is not the intrinsic cost of the algorithms. Each ML-KEM call also includes importing the key into the WebAssembly module. The protocol uses X25519 and ML-KEM-768 together (hybrid), so its cost is roughly the sum.`;
 
 async function deriveKeyWithInfo(sharedSecret, saltBytes, info) {
   const material = await crypto.subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveKey']);
@@ -657,7 +657,7 @@ function renderBenchmarkView() {
   const xMedian = result?.x25519Supported ? summarizeSamples(result.metrics.xExchange).median : null;
   const chartMax = Math.max(kemMedian || 0, xMedian || 0, 0.001);
   const bar = (value) => (value == null ? 0 : Math.max(1, (value / chartMax) * 100));
-  const chart = result ? `<div class="chart-list"><div class="chart-row"><div class="chart-label"><span>ML-KEM-768 encap + decap (pure JS)</span><strong>${kemMedian == null ? '—' : escapeHtml(formatMs(kemMedian))}</strong></div><progress class="research-progress chart-progress" max="100" value="${bar(kemMedian)}"></progress></div><div class="chart-row"><div class="chart-label"><span>X25519 setup + ECDH both sides (native)</span><strong>${xMedian == null ? (result.x25519Supported ? '—' : 'Not supported') : escapeHtml(formatMs(xMedian))}</strong></div><progress class="research-progress chart-progress classical-progress" max="100" value="${bar(xMedian)}"></progress></div></div>` : '';
+  const chart = result ? `<div class="chart-list"><div class="chart-row"><div class="chart-label"><span>ML-KEM-768 encap + decap (WebAssembly)</span><strong>${kemMedian == null ? '—' : escapeHtml(formatMs(kemMedian))}</strong></div><progress class="research-progress chart-progress" max="100" value="${bar(kemMedian)}"></progress></div><div class="chart-row"><div class="chart-label"><span>X25519 setup + ECDH both sides (native)</span><strong>${xMedian == null ? (result.x25519Supported ? '—' : 'Not supported') : escapeHtml(formatMs(xMedian))}</strong></div><progress class="research-progress chart-progress classical-progress" max="100" value="${bar(xMedian)}"></progress></div></div>` : '';
   const sizeCards = result ? `
     <div class="metric-grid"><div class="metric-card"><span>ML-KEM public key</span><strong>${escapeHtml(formatBytes(result.sizes.kemPublicKeyBytes))}</strong><small>Observed byte length</small></div><div class="metric-card"><span>ML-KEM ciphertext</span><strong>${escapeHtml(formatBytes(result.sizes.kemCiphertextBytes))}</strong><small>Base64: ${escapeHtml(formatBytes(result.sizes.kemCiphertextBase64Bytes))}</small></div><div class="metric-card"><span>X25519 public key</span><strong>${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xPublicKeyBytes)) : 'Not supported'}</strong><small>${result.x25519Supported ? 'Observed byte length' : escapeHtml(result.x25519Error || 'Unavailable')}</small></div><div class="metric-card"><span>1 KiB envelope (JSON)</span><strong>ML-KEM ${escapeHtml(formatBytes(result.sizes.kemEnvelopeJsonBytes))}</strong><small>X25519 ${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xEnvelopeJsonBytes)) : 'not supported'}</small></div></div>` : '';
   return `
@@ -693,7 +693,7 @@ async function runBenchmarks() {
   renderApp();
   await new Promise((resolve) => requestAnimationFrame(resolve));
   try {
-    const kemRecipient = ml_kem768.keygen();
+    const kemRecipient = await kemKeypair();
     sizes.kemPublicKeyBytes = kemRecipient.publicKey.length;
     try {
       xRecipient = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
@@ -704,13 +704,13 @@ async function runBenchmarks() {
     for (let i = 0; i < warmupCount + sampleCount; i += 1) {
       const row = { sample: i - warmupCount + 1, payloadBytes, x25519Supported };
       let started = performance.now();
-      ml_kem768.keygen();
+      await kemKeypair();
       row.kemKeygenMs = performance.now() - started;
       started = performance.now();
-      const { cipherText, sharedSecret: senderSecret } = ml_kem768.encapsulate(kemRecipient.publicKey);
+      const { cipherText, sharedSecret: senderSecret } = await kemEncapsulate(kemRecipient.publicKey);
       row.kemEncapMs = performance.now() - started;
       started = performance.now();
-      const recipientSecret = ml_kem768.decapsulate(cipherText, kemRecipient.secretKey);
+      const recipientSecret = await kemDecapsulate(cipherText, kemRecipient.secretKey);
       row.kemDecapMs = performance.now() - started;
       if (!bytesEqual(senderSecret, recipientSecret)) throw new Error('ML-KEM shared secrets differed during benchmarking.');
       row.kemExchangeMs = row.kemEncapMs + row.kemDecapMs;
@@ -785,7 +785,7 @@ async function runBenchmarks() {
     state.benchmarkResult = {
       createdAt: startedAt, completedAt: new Date().toISOString(), sampleCount, warmupCount, payloadBytes,
       x25519Supported, x25519Error, sizes, metrics, rawRows,
-      implementations: { mlKem768: '@noble/post-quantum (pure JavaScript)', x25519: 'Web Crypto API (native browser implementation)', hkdfAesGcm: 'Web Crypto API (native)' },
+      implementations: { mlKem768: 'mlkem-wasm (WebAssembly build of mlkem-native)', x25519: 'Web Crypto API (native browser implementation)', hkdfAesGcm: 'Web Crypto API (native)' },
       methodology: BENCHMARK_METHODOLOGY,
       browser: navigator.userAgent,
       sourceRevision: import.meta.env?.VITE_GIT_COMMIT || 'not embedded in this build',

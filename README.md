@@ -15,6 +15,7 @@ Crypto Trace, a Benchmark Lab and in-app security tests.
 | Identity | Hybrid **Ed25519 + ML-DSA-65** signing identity, pinned on first use, blocking key-change warnings, 60-digit safety numbers. |
 | Session setup | **PQXDH**: X25519 + **ML-KEM-768**, signed and one-time prekeys. |
 | Messages | **Double Ratchet** + AES-256-GCM; every envelope is signed and its metadata bound into the AEAD. Receiver-side replay rejection. |
+| Engines | ML-KEM / ML-DSA in **WebAssembly** (PQCA mlkem-native / mldsa-native, written to be constant-time); X25519 / Ed25519 in the platform's **native WebCrypto**. No secret-key public-key math in JavaScript (except keys created before this change). |
 | Relay | Store-and-forward; ciphertext is deleted once delivered. One active device per account. |
 
 What it does **not** do: hide metadata from the server, protect against a server that serves

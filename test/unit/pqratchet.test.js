@@ -11,11 +11,11 @@ import { createAccountVault, needsPrekeys } from '../../src/protocol/envelope.js
 const ad = () => utf8('test-ad');
 const text = (bytes) => new TextDecoder().decode(bytes);
 
-function pair({ pq = true } = {}) {
+async function pair({ pq = true } = {}) {
   const sk = randomBytes(32);
   const kp = x25519.keygen();
   const bobPair = { pub: toBase64(kp.publicKey), priv: toBase64(kp.secretKey) };
-  return { a: initInitiator(sk, bobPair.pub, { pq }), b: initResponder(sk, bobPair, { pq }) };
+  return { a: await initInitiator(sk, bobPair.pub, { pq }), b: initResponder(sk, bobPair, { pq }) };
 }
 
 async function send(state, message) {
@@ -28,7 +28,7 @@ async function recv(state, msg) {
 }
 
 test('SPQR: alternating conversation advances epochs in lock-step and deletes used decapsulation keys', async () => {
-  let { a, b } = pair();
+  let { a, b } = await pair();
   for (let i = 0; i < 10; i += 1) {
     const [from, to] = i % 2 === 0 ? ['a', 'b'] : ['b', 'a'];
     const states = { a, b };
@@ -49,7 +49,7 @@ test('SPQR: alternating conversation advances epochs in lock-step and deletes us
 });
 
 test('SPQR: one side sending many messages without replies works (no deadlock) and repeats its offer', async () => {
-  let { a, b } = pair();
+  let { a, b } = await pair();
   const headers = [];
   for (let i = 0; i < 6; i += 1) {
     const sent = await send(a, `burst ${i}`);
@@ -65,7 +65,7 @@ test('SPQR: one side sending many messages without replies works (no deadlock) a
 });
 
 test('SPQR: out-of-order delivery across an epoch change still decrypts', async () => {
-  let { a, b } = pair();
+  let { a, b } = await pair();
   let s = await send(a, 'hello'); a = s.state;
   let r = await recv(b, s.msg); b = r.state;
   const b1 = await send(b, 'b1'); b = b1.state;   // carries ciphertext for alice's offer: epoch 1
@@ -77,7 +77,7 @@ test('SPQR: out-of-order delivery across an epoch change still decrypts', async 
 });
 
 test(`SPQR: epoch keys older than ${PQ_KEEP_EPOCHS} epochs are deleted; a message held back that long is refused`, async () => {
-  let { a, b } = pair();
+  let { a, b } = await pair();
   let s = await send(a, 'start'); a = s.state;
   let r = await recv(b, s.msg); b = r.state;
   const held = await send(b, 'held back'); b = held.state;
@@ -90,7 +90,7 @@ test(`SPQR: epoch keys older than ${PQ_KEEP_EPOCHS} epochs are deleted; a messag
 });
 
 test('SPQR: a forged ciphertext or epoch fails authentication and leaves the state untouched', async () => {
-  let { a, b } = pair();
+  let { a, b } = await pair();
   let s = await send(a, 'hello'); a = s.state;
   let r = await recv(b, s.msg); b = r.state;
   const reply = await send(b, 'with ciphertext'); b = reply.state;
@@ -107,8 +107,8 @@ test('SPQR: a forged ciphertext or epoch fails authentication and leaves the sta
 });
 
 test('SPQR: sessions never mix protocol versions; pre-upgrade sessions are retired for sending', async () => {
-  const v2 = pair();
-  const v1 = pair({ pq: false });
+  const v2 = await pair();
+  const v1 = await pair({ pq: false });
   const m2 = (await send(v2.a, 'v2')).msg;
   const m1 = (await send(v1.a, 'v1')).msg;
   assert.ok(m2.header.pqr && !m1.header.pqr);
@@ -117,7 +117,7 @@ test('SPQR: sessions never mix protocol versions; pre-upgrade sessions are retir
   assert.equal((await recv(v1.b, m1)).text, 'v1', 'pre-upgrade sessions still decrypt');
 
   // A vault whose active session predates the ratchet starts a fresh session on the next send.
-  const { vault } = createAccountVault('alice', { opkCount: 0, pqopkCount: 0 });
+  const { vault } = await createAccountVault('alice', { opkCount: 0, pqopkCount: 0 });
   const legacy = { ...vault, sessions: { bob: { active: 'sid', list: { sid: { ratchet: v1.a } } } } };
   const current = { ...vault, sessions: { bob: { active: 'sid', list: { sid: { ratchet: v2.a } } } } };
   assert.equal(needsPrekeys(legacy, 'bob'), true);

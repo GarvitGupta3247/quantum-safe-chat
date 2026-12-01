@@ -113,7 +113,7 @@ export class ChatClient {
       clientRegistrationState, registrationResponse, password, keyStretching: KEY_STRETCHING,
     });
     this.#trace('OPAQUE registration completed', 'success', 'Password processed locally with Argon2id (64 MiB, t=3) inside OPAQUE; only the registration record is sent. The password and export key never leave this device.');
-    const { vault, upload } = createAccountVault(username);
+    const { vault, upload } = await createAccountVault(username);
     this.#trace('Identity and prekeys generated', 'success', `Ed25519 + ML-DSA-65 signing identity, X25519 identity key, signed X25519 and ML-KEM-768 prekeys, ${upload.opks.length} one-time X25519 and ${upload.pqopks.length} one-time ML-KEM-768 prekeys.`);
     if (migration?.history) vault.history = migration.history;
     const fitted = fitVaultToBudget(vault, this.#budget).vault; // migrated history must also fit the server's cap
@@ -338,7 +338,7 @@ export class ChatClient {
     const { opkCount: needOpk, pqopkCount: needPq, rotateSigned: rotate } = planPrekeyMaintenance(this.#vault, me.prekeys);
     if (!needOpk && !needPq && !rotate) return;
     await this.#exclusive(async () => {
-      const { vault, upload } = generatePrekeys(this.#vault, { opkCount: needOpk, pqopkCount: needPq, rotateSigned: rotate });
+      const { vault, upload } = await generatePrekeys(this.#vault, { opkCount: needOpk, pqopkCount: needPq, rotateSigned: rotate });
       this.#vault = vault;
       await this.#save(); // persist private halves before publishing public halves
       await this.#request('/api/prekeys', { method: 'POST', body: upload });
@@ -389,9 +389,9 @@ export class ChatClient {
       throw error;
     }
     return this.#exclusive(async () => {
-      const result = checkPeerIdentity(this.#vault, peer, identity);
+      const result = await checkPeerIdentity(this.#vault, peer, identity);
       if (result.state === 'changed' && !this.#vault.contacts[peer].pendingChange) {
-        this.#vault = recordIdentityChange(this.#vault, peer, identity);
+        this.#vault = await recordIdentityChange(this.#vault, peer, identity);
         this.#logSecurity('identity_changed', peer, 'Directory identity differs from the pinned key.');
         await this.#save();
         this.#emit('identity-changed', { peer });
@@ -434,10 +434,10 @@ export class ChatClient {
       let prekeys = null;
       if (needsPrekeys(this.#vault, peer)) {
         prekeys = await this.#request(`/api/users/${encodeURIComponent(peer)}/prekeys`, { method: 'POST', body: {} });
-        const check = checkPeerIdentity(this.#vault, peer, prekeys.identity);
+        const check = await checkPeerIdentity(this.#vault, peer, prekeys.identity);
         if (check.state === 'changed') {
           if (!this.#vault.contacts[peer].pendingChange) {
-            this.#vault = recordIdentityChange(this.#vault, peer, prekeys.identity);
+            this.#vault = await recordIdentityChange(this.#vault, peer, prekeys.identity);
             this.#logSecurity('identity_changed', peer, 'Prekey bundle identity differs from the pinned key.');
             await this.#save();
             this.#emit('identity-changed', { peer });
@@ -511,7 +511,7 @@ export class ChatClient {
         const claimedFrom = typeof packet?.h?.from === 'string' ? packet.h.from.slice(0, 24) : 'unknown';
         if (code === 'identity_changed') {
           if (error.bundle) {
-            try { this.#vault = recordIdentityChange(this.#vault, claimedFrom, error.bundle); } catch { /* invalid bundle: just quarantine */ }
+            try { this.#vault = await recordIdentityChange(this.#vault, claimedFrom, error.bundle); } catch { /* invalid bundle: just quarantine */ }
           }
           this.#vault = { ...this.#vault, quarantine: [...this.#vault.quarantine, { from: claimedFrom, packet, at: Date.now() }].slice(-MAX_QUARANTINE) };
           this.#emit('identity-changed', { peer: claimedFrom });

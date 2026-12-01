@@ -124,6 +124,31 @@ consumed ratchet keys, a permanent list of seen session IDs (so a replayed sessi
 message cannot recreate a session), and deleted one-time prekeys. Out-of-order delivery is
 tolerated (up to 256 skipped keys per chain, 1,000 total).
 
+### 2.6 Cryptographic engines (side channels)
+The algorithms are unchanged since v0.6.0; what changed is *which code* runs them. Every public-key
+operation goes through one module, `src/protocol/primitives.js`:
+
+| Algorithm | Engine | Private key stored as |
+| --- | --- | --- |
+| ML-KEM-768 (FIPS 203) | `mlkem-wasm` 0.0.7: WebAssembly build of PQCA **mlkem-native** | 64-byte seed (d‖z) |
+| ML-DSA-65 (FIPS 204) | `mldsa-wasm` 0.0.4: WebAssembly build of PQCA **mldsa-native** | 32-byte seed (ξ) |
+| X25519, Ed25519 | The browser's / Node's native **WebCrypto** (BoringSSL, NSS or OpenSSL) | 32 bytes, as before |
+
+Before this, all four ran in pure JavaScript (`@noble/*`), where BigInt arithmetic and JIT
+optimisation make no timing promises. mlkem-native and mldsa-native are written to be constant-time
+(no secret-dependent branches or memory indices) and are checked for it upstream; the WebAssembly is
+inlined in the bundle and runs under the existing `'wasm-unsafe-eval'` CSP (no `eval`, no CSP change). **This is a large
+reduction of timing risk, not a proof of its absence**: WebAssembly has no constant-time guarantee
+(the CT-Wasm proposal was never standardised), and an engine could in principle compile a
+constant-time instruction sequence into a variable-time one. No timing measurement was attempted.
+
+Wire formats are identical, so v0.6 peers interoperate. Keys created earlier are stored in their
+expanded form (ML-KEM 2400 bytes, ML-DSA 4032 bytes), which cannot be turned back into seeds; they
+are recognised by length and still handled by `@noble/post-quantum` until they are rotated out
+(prekeys rotate on schedule; an identity key lasts as long as the account). `@noble/hashes`
+(SHA-2, HKDF) and AES-GCM via WebCrypto are unchanged. A side benefit: generating keys during
+registration is roughly 40% faster in the browser test.
+
 ## 3. Properties: what comes from where
 
 | Property | Mechanism | Source |
@@ -138,7 +163,7 @@ tolerated (up to 256 skipped keys per chain, 1,000 total).
 | Transport confidentiality of metadata, cookie, client code | TLS | **Deployment configuration** (§6.1) |
 
 ## 4. Verified by automated tests
-`npm test` (64 tests, Node), `npm run test:browser` (9 steps, real Chrome) and
+`npm test` (77 tests, Node), `npm run test:browser` (9 steps, real Chrome) and
 `npm run test:browser:tls` (the same 9 steps over post-quantum HTTPS/WSS, plus a 10th). Highlights,
 each run against the real server and real `ChatClient` code paths:
 * **NIST known-answer tests** (`test/unit/acvp.test.js`, `npm run test:acvp`): 198 ACVP vectors from
@@ -150,6 +175,13 @@ each run against the real server and real `ChatClient` code paths:
   whose hash is weaker than ML-DSA-65's 192-bit level (e.g. SHA2-256) are refused by the library by
   design, and the test requires exactly those refusals. This shows the primitives compute the
   standard; it is **not** a CAVP/CMVP validation (that needs an accredited lab).
+* **The WebAssembly engines against NIST and the old engine** (`test/unit/primitives.test.js`): the
+  same ACVP key-generation vectors (ML-KEM-768 and ML-DSA-65, from seed) and the pure-mode ML-DSA
+  verification vectors run against mlkem-native / mldsa-native; every ML-KEM encapsulation key NIST
+  marks invalid is refused; decapsulation (valid and forged ciphertexts) and signatures are
+  cross-checked against `@noble/post-quantum` in both directions; WebCrypto X25519/Ed25519 output
+  is byte-identical to `@noble/curves`; low-order X25519 keys are refused; legacy expanded keys
+  still sign, decapsulate and unlock.
 * **Post-quantum TLS** (`test/integration/pq-tls.test.js`): the server's HTTPS mode negotiates
   `X25519MLKEM768` over TLS 1.3 (read from OpenSSL's own client), falls back to classical groups
   for older clients unless `pqOnly`, refuses TLS 1.2 and sets `Secure` cookies; the TLS browser run
@@ -196,10 +228,15 @@ each run against the real server and real `ChatClient` code paths:
 6. **Vault rollback** is detected only on a device that has previously seen a newer version.
 7. **Signatures remove deniability**: a recipient can prove to a third party that the sender signed
    a message. This was a deliberate requirement (audit F3) and differs from Signal.
-8. **Library maturity**: `@noble/post-quantum` (ML-KEM, ML-DSA) is self-audited only;
-   `@noble/curves`/`@noble/hashes` have had independent audits; the OPAQUE WASM build wraps the
-   `opaque-ke` crate. The hybrid constructions limit, but do not eliminate, this risk. All JavaScript
-   cryptography is subject to timing side channels the JS engine may introduce.
+8. **Library maturity**: mlkem-native and mldsa-native are PQCA projects with formal verification
+   of parts of their C code, but the npm WebAssembly wrappers (`mlkem-wasm`, `mldsa-wasm`) are young
+   (0.0.x), single-maintainer packages, pinned to exact versions. `@noble/post-quantum`, still used
+   for legacy keys, is self-audited only; `@noble/hashes` has had independent audits; the OPAQUE
+   WASM build wraps the `opaque-ke` crate. The hybrid constructions limit, but do not eliminate,
+   this risk. Timing: secret-key public-key operations no longer run in JavaScript (§2.6), but
+   WebAssembly gives no formal constant-time guarantee, legacy expanded keys still use the
+   JavaScript engine, and HKDF/SHA-2 remain in JavaScript (they process no data whose timing is
+   known to depend on secrets in a useful way, but this was not measured).
 9. **No independent review** of this protocol composition or implementation has been performed.
 10. **Bounded storage means old history can be pushed out.** The vault is kept under 5 MB of
     plaintext so the server (8 MiB ciphertext cap) always accepts it; before the December 2026

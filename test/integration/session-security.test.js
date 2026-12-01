@@ -42,8 +42,8 @@ test('F4 forward secrecy: compromising a device after delivery does not decrypt 
 });
 
 test('F4 post-compromise security: a stolen state snapshot stops working once a post-compromise key is used and answered', async () => {
-  let { vault: alice } = createAccountVault('alice');
-  let { vault: bob, upload } = createAccountVault('bob');
+  let { vault: alice } = await createAccountVault('alice');
+  let { vault: bob, upload } = await createAccountVault('bob');
   const prekeys = { identity: upload.identity, spk: upload.spk, pq: upload.pqopks[0], opk: upload.opks[0] };
   const send = async (from, peer, text, pk) => encryptEnvelope(from, { peer, text, prekeys: pk });
 
@@ -100,8 +100,8 @@ test('F4 post-compromise security: a stolen state snapshot stops working once a 
 });
 
 test('LIMITATION (documented): first-flight messages without a one-time prekey are exposed by a later compromise before signed-prekey rotation', async () => {
-  let { vault: alice } = createAccountVault('alice');
-  const { vault: bob, upload } = createAccountVault('bob');
+  let { vault: alice } = await createAccountVault('alice');
+  const { vault: bob, upload } = await createAccountVault('bob');
   // Server ran out of one-time prekeys: last-resort ML-KEM prekey and no X25519 one-time prekey.
   const prekeys = { identity: upload.identity, spk: upload.spk, pq: upload.pqspk, opk: null };
   const r = await encryptEnvelope(alice, { peer: 'bob', text: 'first flight, no OPK', prekeys });

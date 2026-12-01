@@ -78,7 +78,7 @@ test('CSRF defences, strict headers, and safe error handling', async () => {
 test('registration rejects invalid identities, prekeys, usernames and duplicates', async () => {
   const env = await startServer();
   try {
-    const { upload } = createAccountVault('dave');
+    const { upload } = await createAccountVault('dave');
     const base = { username: 'dave', registrationRecord: 'A'.repeat(100), identity: upload.identity, prekeys: { spk: upload.spk, pqspk: upload.pqspk, opks: [], pqopks: [] }, vault: { wrappedDek: { iv: 'AAAAAAAAAAAAAAAA', ct: 'AAAA' }, blob: { iv: 'AAAAAAAAAAAAAAAA', ct: 'AAAA' } } };
     const tamperedIdentity = { ...base, identity: { ...upload.identity, username: 'erin' } };
     assert.equal((await fetch(`${env.base}/api/auth/register/finish`, json(tamperedIdentity))).status, 400);

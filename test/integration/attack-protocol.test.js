@@ -9,8 +9,8 @@ import { toBase64, fromBase64 } from '../../src/protocol/bytes.js';
 import { deliver, injectAndProcess, interceptNext, makeClient, nextEvent, PASSWORDS, setupUsers, startServer, waitFor } from '../helpers.js';
 
 // Replaces `victim`'s directory entry with attacker-generated keys (a server-side key substitution).
-function substituteIdentity(env, victim) {
-  const { vault, upload } = createAccountVault(victim);
+async function substituteIdentity(env, victim) {
+  const { vault, upload } = await createAccountVault(victim);
   const user = env.server.store.users[victim];
   user.identity = upload.identity;
   user.identityFp = vault.identity.fp;
@@ -32,7 +32,7 @@ test('F2: server key substitution for a pinned contact is detected and sending i
     await deliver(bob, alice, 'pinned');
     const realSafety = alice.safetyNumber('bob');
 
-    substituteIdentity(env, 'bob');
+    await substituteIdentity(env, 'bob');
     const status = await alice.checkContactIdentity('bob');
     assert.equal(status.state, 'changed');
     await assert.rejects(alice.sendText('bob', 'should not be sent'), (error) => error.code === 'identity_changed');
@@ -48,7 +48,7 @@ test('F2: the pin travels in the encrypted vault, so a new device of the victim 
   try {
     const { alice, bob } = await setupUsers(env.base);
     await deliver(alice, bob, 'first contact');
-    substituteIdentity(env, 'bob');
+    await substituteIdentity(env, 'bob');
     // Alice logs in from a brand-new browser: the pin comes from her vault, not from the server.
     const fresh = makeClient(env.base);
     await fresh.login('alice', PASSWORDS.alice);
@@ -71,7 +71,7 @@ test('F2/F3: an injected session from a fake identity for a pinned contact is re
     const { alice, bob } = await setupUsers(env.base);
     await deliver(alice, bob, 'real alice');
     // Attacker-generated "alice" identity starts a session to bob using bob's real prekeys.
-    const { vault: fakeAlice } = createAccountVault('alice');
+    const { vault: fakeAlice } = await createAccountVault('alice');
     const prekeys = { identity: env.server.store.users.bob.identity, spk: env.server.store.users.bob.prekeys.spk, pq: env.server.store.users.bob.prekeys.pqspk, opk: null };
     const { packet } = await encryptEnvelope(fakeAlice, { peer: 'bob', text: 'I am alice, send money', prekeys });
     const outcomes = await injectAndProcess(env, bob, [packet]);
@@ -89,7 +89,7 @@ test('F3: the relay refuses to forward a packet whose sender differs from the au
   try {
     const { alice, bob, mallory } = await setupUsers(env.base, ['alice', 'bob', 'mallory']);
     await deliver(alice, bob, 'hello');
-    const { vault: fakeAlice } = createAccountVault('alice');
+    const { vault: fakeAlice } = await createAccountVault('alice');
     const user = env.server.store.users.bob;
     const { packet } = await encryptEnvelope(fakeAlice, { peer: 'bob', text: 'forged', prekeys: { identity: user.identity, spk: user.prekeys.spk, pq: user.prekeys.pqspk, opk: null } });
     const ws = await import('ws');
@@ -113,7 +113,8 @@ test('F3/F7/N4: a malicious relay cannot relabel, re-sign, alter, misdirect or r
     await deliver(alice, bob, 'establish session');
     await deliver(bob, alice, 'ack session');
     const original = await interceptNext(env, alice, bob, 'genuine message');
-    const mallory = createAccountVault('mallory').vault;
+    const mallory = (await createAccountVault('mallory')).vault;
+    const foreignSignature = await hybridSign(new Uint8Array([1, 2, 3]), mallory.identity.private);
 
     const variants = {
       'relabel sender (conversation id unchanged)': (p) => { p.h.from = 'carol'; },
@@ -129,7 +130,7 @@ test('F3/F7/N4: a malicious relay cannot relabel, re-sign, alter, misdirect or r
       'corrupt Ed25519 signature': (p) => { p.sig.ed25519 = flipLastByte(p.sig.ed25519); },
       'corrupt ML-DSA-65 signature': (p) => { p.sig.mldsa65 = flipLastByte(p.sig.mldsa65); },
       'drop one signature': (p) => { delete p.sig.mldsa65; },
-      're-sign with a different identity': (p) => { p.sig = hybridSign(new Uint8Array([1, 2, 3]), mallory.identity.private); },
+      're-sign with a different identity': (p) => { p.sig = foreignSignature; },
       'extra unknown field': (p) => { p.h.admin = true; },
       'unknown protocol version': (p) => { p.v = 3; },
       // Post-quantum ratchet (protocol v2): stripping it, or altering any of its fields, must fail.

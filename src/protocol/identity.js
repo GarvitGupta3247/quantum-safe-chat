@@ -3,27 +3,24 @@
 // Ed25519 (classical) and ML-DSA-65 (FIPS 204, post-quantum). The bundle is self-signed and binds the
 // username, so a server cannot move one user's keys under another name without detection.
 
-import { ed25519, x25519 } from '@noble/curves/ed25519.js';
-import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
-import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { encodeCanonical, fromBase64, toBase64, toHex } from './bytes.js';
+import { ProtocolError } from './errors.js';
+import {
+  dsaKeypair, dsaSign, dsaVerify, ed25519Keypair, ed25519Sign, ed25519Verify, KEY_SIZES, kemKeypair, x25519Keypair,
+} from './primitives.js';
+
+export { ProtocolError };
 
 export const USERNAME_PATTERN = /^[a-z0-9_-]{3,24}$/;
+// Private ML-KEM / ML-DSA keys are seeds for new keys and expanded keys for legacy ones
+// (primitives.js), so their accepted lengths are ranges.
 export const SIZES = Object.freeze({
   ed25519Public: 32, ed25519Secret: 32, ed25519Sig: 64,
-  mldsaPublic: 1952, mldsaSecret: 4032, mldsaSig: 3309,
+  mldsaPublic: 1952, mldsaSecret: [KEY_SIZES.dsaSeed, KEY_SIZES.dsaLegacySecret], mldsaSig: 3309,
   x25519: 32,
-  kemPublic: 1184, kemSecret: 2400, kemCiphertext: 1088,
+  kemPublic: 1184, kemSecret: [KEY_SIZES.kemSeed, KEY_SIZES.kemLegacySecret], kemCiphertext: 1088,
 });
-
-export class ProtocolError extends Error {
-  constructor(code, message) {
-    super(message || code);
-    this.name = 'ProtocolError';
-    this.code = code;
-  }
-}
 
 export function validUsername(value) {
   return typeof value === 'string' && USERNAME_PATTERN.test(value);
@@ -39,30 +36,31 @@ function identityPayload(bundle) {
   ]);
 }
 
-export function hybridSign(message, privateIdentity) {
-  return {
-    ed25519: toBase64(ed25519.sign(message, fromBase64(privateIdentity.ed25519, SIZES.ed25519Secret))),
-    mldsa65: toBase64(ml_dsa65.sign(message, fromBase64(privateIdentity.mldsa65, SIZES.mldsaSecret))),
-  };
+export async function hybridSign(message, privateIdentity) {
+  const [ed, ml] = await Promise.all([
+    ed25519Sign(message, fromBase64(privateIdentity.ed25519, SIZES.ed25519Secret)),
+    dsaSign(message, fromBase64(privateIdentity.mldsa65, SIZES.mldsaSecret)),
+  ]);
+  return { ed25519: toBase64(ed), mldsa65: toBase64(ml) };
 }
 
 // Fails closed: any malformed input or either failed component returns false.
-export function hybridVerify(message, signature, bundle) {
+export async function hybridVerify(message, signature, bundle) {
   try {
     if (!signature || typeof signature !== 'object') return false;
-    const edOk = ed25519.verify(fromBase64(signature.ed25519, SIZES.ed25519Sig), message, fromBase64(bundle.ed25519, SIZES.ed25519Public));
-    const mlOk = ml_dsa65.verify(fromBase64(signature.mldsa65, SIZES.mldsaSig), message, fromBase64(bundle.mldsa65, SIZES.mldsaPublic));
+    const [edOk, mlOk] = await Promise.all([
+      ed25519Verify(fromBase64(signature.ed25519, SIZES.ed25519Sig), message, fromBase64(bundle.ed25519, SIZES.ed25519Public)),
+      dsaVerify(fromBase64(signature.mldsa65, SIZES.mldsaSig), message, fromBase64(bundle.mldsa65, SIZES.mldsaPublic)),
+    ]);
     return edOk === true && mlOk === true;
   } catch {
     return false;
   }
 }
 
-export function generateIdentity(username) {
+export async function generateIdentity(username) {
   if (!validUsername(username)) throw new ProtocolError('invalid_username', 'Invalid username.');
-  const ed = ed25519.keygen();
-  const ml = ml_dsa65.keygen();
-  const x = x25519.keygen();
+  const [ed, ml, x] = await Promise.all([ed25519Keypair(), dsaKeypair(), x25519Keypair()]);
   const privateIdentity = {
     ed25519: toBase64(ed.secretKey),
     mldsa65: toBase64(ml.secretKey),
@@ -76,14 +74,14 @@ export function generateIdentity(username) {
     mldsa65: toBase64(ml.publicKey),
     x25519: toBase64(x.publicKey),
   };
-  bundle.sig = hybridSign(identityPayload(bundle), privateIdentity);
+  bundle.sig = await hybridSign(identityPayload(bundle), privateIdentity);
   return { privateIdentity, bundle };
 }
 
 // Structural + self-signature validation. A valid bundle proves key possession and the username
 // binding; it does NOT prove the bundle belongs to the real person (that is what pinning and
 // safety-number verification are for).
-export function verifyIdentityBundle(bundle, expectedUsername) {
+export async function verifyIdentityBundle(bundle, expectedUsername) {
   if (!bundle || typeof bundle !== 'object' || bundle.v !== 1) throw new ProtocolError('malformed_identity', 'Malformed identity bundle.');
   if (!validUsername(bundle.username) || (expectedUsername !== undefined && bundle.username !== expectedUsername)) {
     throw new ProtocolError('identity_username_mismatch', 'Identity bundle is not bound to the expected username.');
@@ -91,7 +89,7 @@ export function verifyIdentityBundle(bundle, expectedUsername) {
   if (!Number.isSafeInteger(bundle.createdAt) || bundle.createdAt < 0) throw new ProtocolError('malformed_identity', 'Malformed identity timestamp.');
   let payload;
   try { payload = identityPayload(bundle); } catch { throw new ProtocolError('malformed_identity', 'Malformed identity keys.'); }
-  if (!hybridVerify(payload, bundle.sig, bundle)) throw new ProtocolError('bad_identity_signature', 'Identity bundle self-signature is invalid.');
+  if (!await hybridVerify(payload, bundle.sig, bundle)) throw new ProtocolError('bad_identity_signature', 'Identity bundle self-signature is invalid.');
   return identityFingerprint(bundle);
 }
 
@@ -134,19 +132,19 @@ function prekeyPayload(record, bundle) {
 }
 
 // Signed prekeys: the X25519 signed prekey and the ML-KEM-768 last-resort / one-time prekeys.
-export function createSignedPrekey(kind, id, privateIdentity, bundle) {
+export async function createSignedPrekey(kind, id, privateIdentity, bundle) {
   if (!Object.hasOwn(PREKEY_KINDS, kind)) throw new ProtocolError('bad_prekey_kind');
-  const pair = kind === 'spk' ? x25519.keygen() : ml_kem768.keygen();
+  const pair = kind === 'spk' ? await x25519Keypair() : await kemKeypair();
   const record = { kind, id, pub: toBase64(pair.publicKey), createdAt: Date.now() };
-  record.sig = hybridSign(prekeyPayload(record, bundle), privateIdentity);
+  record.sig = await hybridSign(prekeyPayload(record, bundle), privateIdentity);
   return { record, priv: toBase64(pair.secretKey) };
 }
 
-export function verifySignedPrekey(record, bundle, expectedKind) {
+export async function verifySignedPrekey(record, bundle, expectedKind) {
   try {
     if (!record || typeof record !== 'object' || record.kind !== expectedKind) return false;
     if (!Number.isSafeInteger(record.id) || record.id < 1 || !Number.isSafeInteger(record.createdAt)) return false;
-    return hybridVerify(prekeyPayload(record, bundle), record.sig, bundle);
+    return await hybridVerify(prekeyPayload(record, bundle), record.sig, bundle);
   } catch {
     return false;
   }
@@ -154,8 +152,8 @@ export function verifySignedPrekey(record, bundle, expectedKind) {
 
 // One-time X25519 prekeys are unsigned, as in the PQXDH specification: substituting one cannot
 // reveal the session key because DH1-DH3 and the ML-KEM secret are still required.
-export function createOneTimePrekey(id) {
-  const pair = x25519.keygen();
+export async function createOneTimePrekey(id) {
+  const pair = await x25519Keypair();
   return { record: { id, pub: toBase64(pair.publicKey) }, priv: toBase64(pair.secretKey) };
 }
 

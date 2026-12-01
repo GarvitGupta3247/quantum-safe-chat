@@ -34,7 +34,7 @@ test('A1 vault size: one peer could push an account past the server cap; the bud
 
     // Worst case under the old rule: 1000 maximum-length messages from a single contact, in a script
     // where each UTF-16 unit is 3 bytes of UTF-8 (2000 units = 6000 bytes).
-    const { vault } = createAccountVault('alice');
+    const { vault } = await createAccountVault('alice');
     vault.history = { bob: Array.from({ length: 1000 }, (_, i) => historyEntry(i, '中'.repeat(2000))) };
     const dek = generateDek();
     const oversized = await sealVault(dek, 'alice', alice.vaultVersion + 1, vault);
@@ -54,7 +54,7 @@ test('A1 vault size: one peer could push an account past the server cap; the bud
     assert.equal(await putVault(env, alice, sealed), 200, 'the trimmed vault is accepted');
 
     // A vault already within budget is returned untouched (same object).
-    const small = createAccountVault('carol').vault;
+    const small = (await createAccountVault('carol')).vault;
     assert.equal(fitVaultToBudget(small).vault, small);
   } finally {
     await env.close();
@@ -88,9 +88,9 @@ test('A2 vault size: a client keeps receiving after its history outgrows the bud
   }
 });
 
-test('A3 prekeys: a server reporting a fresh signed prekey cannot stop rotation', () => {
+test('A3 prekeys: a server reporting a fresh signed prekey cannot stop rotation', async () => {
   const now = Date.UTC(2026, 11, 2);
-  const { vault } = createAccountVault('alice', { opkCount: 0, pqopkCount: 0 });
+  const { vault } = await createAccountVault('alice', { opkCount: 0, pqopkCount: 0 });
   const old = now - SIGNED_PREKEY_ROTATION_MS - 60_000;
   const aged = { ...vault, prekeys: { ...vault.prekeys, spk: [{ ...vault.prekeys.spk[0], createdAt: old }], pqspk: [{ ...vault.prekeys.pqspk[0], createdAt: old }] } };
   const lyingServer = { opks: 50, pqopks: 20, spkCreatedAt: now };

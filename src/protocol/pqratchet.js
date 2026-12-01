@@ -21,11 +21,11 @@
 // All functions are pure: they take a state object and return a new one. The caller commits the
 // returned state only after the message authenticated (see ratchet.js).
 
-import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { encodeCanonical, fromBase64, toBase64, utf8, wipe } from './bytes.js';
 import { ProtocolError, SIZES } from './identity.js';
+import { kemDecapsulate, kemEncapsulate, kemKeypair } from './primitives.js';
 
 // Epoch keys kept for late, out-of-order messages. Older epochs are deleted (forward secrecy).
 export const PQ_KEEP_EPOCHS = 32;
@@ -59,11 +59,11 @@ function advance(state, epoch, sharedSecret, ek, ct) {
  * Before sending: makes sure an encapsulation key is on offer when it is our turn, and returns the
  * header fields to attach. `header.e` is the epoch whose key this message uses.
  */
-export function pqPrepareSend(state) {
+export async function pqPrepareSend(state) {
   let s = state;
   const next = s.epoch + 1;
   if (offerer(next) === s.role && (!s.offer || s.offer.t !== next)) {
-    const { publicKey, secretKey } = ml_kem768.keygen();
+    const { publicKey, secretKey } = await kemKeypair();
     s = { ...s, offer: { t: next, ek: toBase64(publicKey), dk: toBase64(secretKey) } };
   }
   const header = {
@@ -79,7 +79,7 @@ export function pqPrepareSend(state) {
  * encapsulation key, and returns the epoch key the message was encrypted under. Throws on any
  * inconsistency; the caller discards the returned state unless decryption then succeeds.
  */
-export function pqReceive(state, header) {
+export async function pqReceive(state, header) {
   let s = state;
   if (!Number.isSafeInteger(header?.e) || header.e < 0 || header.e > MAX_EPOCH) throw new ProtocolError('pq_malformed', 'Malformed post-quantum ratchet header.');
 
@@ -92,7 +92,7 @@ export function pqReceive(state, header) {
       const ct = fromBase64(header.ct.ct, SIZES.kemCiphertext);
       // ML-KEM decapsulation never fails outright: a forged ciphertext yields an unrelated secret,
       // which is caught when AEAD authentication of this message fails.
-      const ss = ml_kem768.decapsulate(ct, fromBase64(s.offer.dk, SIZES.kemSecret));
+      const ss = await kemDecapsulate(ct, fromBase64(s.offer.dk, SIZES.kemSecret));
       s = advance({ ...s, offer: null }, t, ss, fromBase64(s.offer.ek, SIZES.kemPublic), ct);
     }
     // t <= s.epoch: a repeat of a ciphertext already applied.
@@ -108,7 +108,7 @@ export function pqReceive(state, header) {
     if (t === s.epoch + 1) {
       if (offerer(t) === s.role) throw new ProtocolError('pq_unexpected', 'The peer offered a key out of turn.');
       const ek = fromBase64(header.ek.ek, SIZES.kemPublic);
-      const { cipherText, sharedSecret } = ml_kem768.encapsulate(ek);
+      const { cipherText, sharedSecret } = await kemEncapsulate(ek);
       s = advance(s, t, sharedSecret, ek, cipherText);
       s = { ...s, reply: { t, ct: toBase64(cipherText) } };
     }

@@ -7,6 +7,7 @@
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { fromBase64, textDecoder, utf8 } from './bytes.js';
 import { SIZES } from './identity.js';
+import { KEY_SIZES } from './primitives.js';
 
 const LEGACY_KDF_INFO = utf8('QuantumSafeChat PoC v1 | ML-KEM-768 | AES-256-GCM');
 const LEGACY_ITERATIONS = 600_000;
@@ -23,7 +24,7 @@ export async function unlockLegacyBundle(bundle, password) {
     material, { name: 'AES-GCM', length: 256 }, false, ['decrypt'],
   );
   try {
-    const secret = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(bundle.iv, 12) }, key, fromBase64(bundle.encryptedPrivateKey, SIZES.kemSecret + 16)));
+    const secret = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(bundle.iv, 12) }, key, fromBase64(bundle.encryptedPrivateKey, KEY_SIZES.kemLegacySecret + 16)));
     return secret;
   } catch {
     throw new Error('Could not unlock the legacy key bundle with that password.');

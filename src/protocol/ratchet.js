@@ -16,13 +16,13 @@
 // All functions are transactional: they operate on a deep copy and return a new state, so a failed
 // authentication leaves the caller's state untouched.
 
-import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { fromBase64, randomBytes, toBase64, utf8 } from './bytes.js';
 import { ProtocolError, SIZES } from './identity.js';
 import { pqInit, pqPrepareSend, pqReceive } from './pqratchet.js';
+import { x25519, x25519Keypair } from './primitives.js';
 
 export const MAX_SKIP = 256;
 const MAX_SKIPPED_TOTAL = 1000;
@@ -35,20 +35,19 @@ function clone(state) {
   return structuredClone(state);
 }
 
-function generateDh() {
-  const pair = x25519.keygen();
+async function generateDh() {
+  const pair = await x25519Keypair();
   return { pub: toBase64(pair.publicKey), priv: toBase64(pair.secretKey) };
 }
 
-function dh(pair, publicB64) {
-  let out;
-  try {
-    out = x25519.getSharedSecret(fromBase64(pair.priv, SIZES.x25519), fromBase64(publicB64, SIZES.x25519));
-  } catch {
+// Native WebCrypto X25519 (primitives.js); low-order and malformed keys are rejected.
+async function dh(pair, publicB64) {
+  let priv;
+  let pub;
+  try { priv = fromBase64(pair.priv, SIZES.x25519); pub = fromBase64(publicB64, SIZES.x25519); } catch {
     throw new ProtocolError('bad_dh', 'Invalid ratchet public key.');
   }
-  if (out.every((byte) => byte === 0)) throw new ProtocolError('bad_dh', 'Low-order ratchet public key.');
-  return out;
+  return x25519(priv, pub);
 }
 
 function kdfRk(rkB64, dhOut) {
@@ -70,9 +69,9 @@ async function aeadKey(mkB64, usage, pqKey = null) {
   return globalThis.crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, [usage]);
 }
 
-export function initInitiator(sk, peerRatchetPublic, { pq = false } = {}) {
-  const dhs = generateDh();
-  const [rk, cks] = kdfRk(toBase64(sk), dh(dhs, peerRatchetPublic));
+export async function initInitiator(sk, peerRatchetPublic, { pq = false } = {}) {
+  const dhs = await generateDh();
+  const [rk, cks] = kdfRk(toBase64(sk), await dh(dhs, peerRatchetPublic));
   const state = { rk, dhs, dhr: peerRatchetPublic, cks, ckr: null, ns: 0, nr: 0, pn: 0, skipped: {}, previous: [] };
   return pq ? { ...state, pq: pqInit(sk, 'initiator') } : state;
 }
@@ -91,7 +90,7 @@ export async function ratchetEncrypt(state, plaintext, buildAd) {
   const header = { dh: s.dhs.pub, pn: s.pn, n: s.ns, nonce: toBase64(randomBytes(12)) };
   let pqKey = null;
   if (s.pq) {
-    const sent = pqPrepareSend(s.pq);
+    const sent = await pqPrepareSend(s.pq);
     s.pq = sent.state;
     header.pqr = sent.header;
     pqKey = sent.key;
@@ -118,15 +117,15 @@ function skipMessageKeys(s, until) {
   for (let i = 0; i < keys.length - MAX_SKIPPED_TOTAL; i += 1) delete s.skipped[keys[i]];
 }
 
-function dhRatchet(s, header) {
+async function dhRatchet(s, header) {
   s.pn = s.ns;
   s.ns = 0;
   s.nr = 0;
   if (s.dhr) s.previous = [s.dhr, ...s.previous].slice(0, MAX_PREVIOUS_CHAINS);
   s.dhr = header.dh;
-  [s.rk, s.ckr] = kdfRk(s.rk, dh(s.dhs, s.dhr));
-  s.dhs = generateDh();
-  [s.rk, s.cks] = kdfRk(s.rk, dh(s.dhs, s.dhr));
+  [s.rk, s.ckr] = kdfRk(s.rk, await dh(s.dhs, s.dhr));
+  s.dhs = await generateDh();
+  [s.rk, s.cks] = kdfRk(s.rk, await dh(s.dhs, s.dhr));
 }
 
 async function aeadDecrypt(mk, header, ciphertext, ad, pqKey) {
@@ -148,7 +147,7 @@ export async function ratchetDecrypt(state, header, ciphertext, buildAd) {
   if (Boolean(s.pq) !== Boolean(header.pqr)) throw new ProtocolError('version_mismatch', "Message does not match this session's protocol version.");
   let pqKey = null;
   if (s.pq) {
-    const received = pqReceive(s.pq, header.pqr);
+    const received = await pqReceive(s.pq, header.pqr);
     s.pq = received.state;
     pqKey = received.key;
   }
@@ -164,7 +163,7 @@ export async function ratchetDecrypt(state, header, ciphertext, buildAd) {
   }
   if (header.dh !== s.dhr) {
     skipMessageKeys(s, header.pn);
-    dhRatchet(s, header);
+    await dhRatchet(s, header);
   }
   skipMessageKeys(s, header.n);
   const [nextCk, mk] = kdfCk(s.ckr);

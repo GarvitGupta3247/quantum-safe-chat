@@ -13,13 +13,13 @@ import { checkPassword } from '../../src/protocol/password.js';
 
 // Re-signs a packet with the sender's real identity: models a sender-side inconsistency so the AEAD
 // binding is tested independently of the signature check.
-function resign(packet, vault) {
+async function resign(packet, vault) {
   return signPacket(packet, vault.identity.private);
 }
 
-function pair() {
-  const a = createAccountVault('alice');
-  const b = createAccountVault('bob');
+async function pair() {
+  const a = await createAccountVault('alice');
+  const b = await createAccountVault('bob');
   const prekeys = { identity: b.upload.identity, spk: b.upload.spk, pq: b.upload.pqopks[0], opk: b.upload.opks[0] };
   return { alice: a.vault, bob: b.vault, prekeys, bobUpload: b.upload };
 }
@@ -50,25 +50,25 @@ test('strict Base64 decoding rejects non-canonical and wrong-length input', () =
   assert.throws(() => fromBase64('AAE=', 3));
 });
 
-test('identity bundles: self-signature binds username and keys; hybrid verification needs both signatures', () => {
-  const { privateIdentity, bundle } = generateIdentity('alice');
-  const fp = verifyIdentityBundle(bundle, 'alice');
+test('identity bundles: self-signature binds username and keys; hybrid verification needs both signatures', async () => {
+  const { privateIdentity, bundle } = await generateIdentity('alice');
+  const fp = await verifyIdentityBundle(bundle, 'alice');
   assert.equal(fp, identityFingerprint(bundle));
-  assert.throws(() => verifyIdentityBundle(bundle, 'bob'), /expected username/);
-  assert.throws(() => verifyIdentityBundle({ ...bundle, username: 'mallory' }), (e) => e.code === 'bad_identity_signature');
-  const other = generateIdentity('alice').bundle;
-  assert.throws(() => verifyIdentityBundle({ ...bundle, x25519: other.x25519 }), (e) => e.code === 'bad_identity_signature');
+  await assert.rejects(verifyIdentityBundle(bundle, 'bob'), /expected username/);
+  await assert.rejects(verifyIdentityBundle({ ...bundle, username: 'mallory' }), (e) => e.code === 'bad_identity_signature');
+  const other = (await generateIdentity('alice')).bundle;
+  await assert.rejects(verifyIdentityBundle({ ...bundle, x25519: other.x25519 }), (e) => e.code === 'bad_identity_signature');
 
   const message = new Uint8Array([9, 9, 9]);
-  const signature = hybridSign(message, privateIdentity);
-  assert.equal(hybridVerify(message, signature, bundle), true);
-  const otherSig = hybridSign(message, generateIdentity('alice').privateIdentity);
-  assert.equal(hybridVerify(message, { ...signature, ed25519: otherSig.ed25519 }, bundle), false, 'Ed25519 alone forged');
-  assert.equal(hybridVerify(message, { ...signature, mldsa65: otherSig.mldsa65 }, bundle), false, 'ML-DSA alone forged');
-  assert.equal(hybridVerify(message, { ed25519: signature.ed25519 }, bundle), false);
-  assert.equal(hybridVerify(message, null, bundle), false);
+  const signature = await hybridSign(message, privateIdentity);
+  assert.equal(await hybridVerify(message, signature, bundle), true);
+  const otherSig = await hybridSign(message, (await generateIdentity('alice')).privateIdentity);
+  assert.equal(await hybridVerify(message, { ...signature, ed25519: otherSig.ed25519 }, bundle), false, 'Ed25519 alone forged');
+  assert.equal(await hybridVerify(message, { ...signature, mldsa65: otherSig.mldsa65 }, bundle), false, 'ML-DSA alone forged');
+  assert.equal(await hybridVerify(message, { ed25519: signature.ed25519 }, bundle), false);
+  assert.equal(await hybridVerify(message, null, bundle), false);
 
-  const bob = generateIdentity('bob').bundle;
+  const bob = (await generateIdentity('bob')).bundle;
   const sn = safetyNumber(bundle, bob);
   assert.match(sn, /^(\d{5} ){11}\d{5}$/);
   assert.equal(sn, safetyNumber(bob, bundle), 'symmetric');
@@ -76,12 +76,12 @@ test('identity bundles: self-signature binds username and keys; hybrid verificat
 });
 
 test('AEAD associated data binds metadata even when the signature is valid (sender-side inconsistency)', async () => {
-  const { alice, bob, prekeys } = pair();
+  const { alice, bob, prekeys } = await pair();
   const { packet } = await encryptEnvelope(alice, { peer: 'bob', text: 'bound', prekeys });
   for (const mutate of [(p) => { p.h.ts += 1; }, (p) => { p.h.id = crypto.randomUUID(); }]) {
     const copy = structuredClone(packet);
     mutate(copy);
-    copy.sig = resign(copy, alice);
+    copy.sig = await resign(copy, alice);
     await assert.rejects(openEnvelope(bob, copy), (e) => e.code === 'decrypt_failed');
   }
   // State is untouched by the failures: the genuine packet still opens.
@@ -89,13 +89,13 @@ test('AEAD associated data binds metadata even when the signature is valid (send
 });
 
 test('N2: an invalid ML-KEM ciphertext does not "succeed": implicit rejection is caught by AEAD and nothing is pinned or consumed', async () => {
-  const { alice, bob, prekeys } = pair();
+  const { alice, bob, prekeys } = await pair();
   const { packet } = await encryptEnvelope(alice, { peer: 'bob', text: 'kem', prekeys });
   const copy = structuredClone(packet);
   const kemCt = fromBase64(copy.h.pre.kemCt);
   kemCt[0] ^= 0xff;
   copy.h.pre.kemCt = toBase64(kemCt);
-  copy.sig = resign(copy, alice);
+  copy.sig = await resign(copy, alice);
   await assert.rejects(openEnvelope(bob, copy), (e) => e.code === 'decrypt_failed');
   assert.equal(Object.keys(bob.contacts).length, 0, 'no identity pinned from a failed message');
   assert.ok(bob.prekeys.opk[prekeys.opk.id], 'one-time prekey not consumed by a failed message');
@@ -103,7 +103,7 @@ test('N2: an invalid ML-KEM ciphertext does not "succeed": implicit rejection is
 });
 
 test('ratchet: bounded skipping, and prekey verification failures are rejected before any state changes', async () => {
-  let { alice, bob, prekeys } = pair();
+  let { alice, bob, prekeys } = await pair();
   let r = await encryptEnvelope(alice, { peer: 'bob', text: 'm0', prekeys });
   alice = r.vault;
   let last;
@@ -114,20 +114,20 @@ test('ratchet: bounded skipping, and prekey verification failures are rejected b
   }
   await assert.rejects(openEnvelope(bob, last), (e) => e.code === 'too_many_skipped');
 
-  const forgedPrekeys = { ...prekeys, spk: { ...prekeys.spk, pub: createAccountVault('mallory').upload.spk.pub } };
-  await assert.rejects(encryptEnvelope(createAccountVault('carol').vault, { peer: 'bob', text: 'x', prekeys: forgedPrekeys }), (e) => e.code === 'bad_prekey_signature');
+  const forgedPrekeys = { ...prekeys, spk: { ...prekeys.spk, pub: (await createAccountVault('mallory')).upload.spk.pub } };
+  await assert.rejects(encryptEnvelope((await createAccountVault('carol')).vault, { peer: 'bob', text: 'x', prekeys: forgedPrekeys }), (e) => e.code === 'bad_prekey_signature');
 });
 
 test('signed prekey rotation keeps recent prekeys usable for in-flight session starts', async () => {
-  const { alice, bob, prekeys } = pair();
+  const { alice, bob, prekeys } = await pair();
   const { packet } = await encryptEnvelope(alice, { peer: 'bob', text: 'old spk', prekeys });
-  const rotated = generatePrekeys(bob, { rotateSigned: true }).vault;
+  const rotated = (await generatePrekeys(bob, { rotateSigned: true })).vault;
   assert.notEqual(rotated.prekeys.spk[0].id, prekeys.spk.id);
   assert.equal((await openEnvelope(rotated, packet)).message.text, 'old spk');
 });
 
 test('validatePacket fails closed on malformed shapes', async () => {
-  const { alice, prekeys } = pair();
+  const { alice, prekeys } = await pair();
   const { packet } = await encryptEnvelope(alice, { peer: 'bob', text: 'shape', prekeys });
   validatePacket(structuredClone(packet));
   const mutations = [
@@ -152,7 +152,7 @@ test('vault: authenticated encryption bound to username and version; wrong keys 
   assert.deepEqual([...await unwrapDek(kek, wrapped, 'alice')], [...dek]);
   await assert.rejects(unwrapDek(kek, wrapped, 'bob'), (e) => e.code === 'vault_unwrap_failed');
   await assert.rejects(unwrapDek(await deriveKek(exportKey, 'bob'), wrapped, 'alice'));
-  const vault = createAccountVault('alice').vault;
+  const vault = (await createAccountVault('alice')).vault;
   const blob = await sealVault(dek, 'alice', 7, vault);
   assert.equal((await openVault(dek, 'alice', 7, blob)).identity.fp, vault.identity.fp);
   await assert.rejects(openVault(dek, 'alice', 8, blob), (e) => e.code === 'vault_open_failed', 'version relabelling detected');

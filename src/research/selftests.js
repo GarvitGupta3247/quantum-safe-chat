@@ -39,8 +39,8 @@ export async function runSelfTests(onResult = () => {}) {
     }
   };
 
-  const a = createAccountVault('selftest-alice', { opkCount: 2, pqopkCount: 2 });
-  const b = createAccountVault('selftest-bob', { opkCount: 2, pqopkCount: 2 });
+  const a = await createAccountVault('selftest-alice', { opkCount: 2, pqopkCount: 2 });
+  const b = await createAccountVault('selftest-bob', { opkCount: 2, pqopkCount: 2 });
   const prekeys = { identity: b.upload.identity, spk: b.upload.spk, pq: b.upload.pqopks[0], opk: b.upload.opks[0] };
   const first = await encryptEnvelope(a.vault, { peer: 'selftest-bob', text: 'self-test message (not user data)', prekeys });
   const packet = first.packet;
@@ -49,9 +49,11 @@ export async function runSelfTests(onResult = () => {}) {
     const opened = await openEnvelope(b.vault, structuredClone(packet));
     return { ok: opened.message.text === 'self-test message (not user data)', details: `Signature verified and AES-256-GCM authenticated; ${JSON.stringify(packet).length}-byte envelope.` };
   });
-  const tamper = async (name, mutate, codes) => run(name, async () => {
+  // `mutateAsync` is for changes that must themselves call async crypto (re-signing).
+  const tamper = async (name, mutate, codes, mutateAsync) => run(name, async () => {
     const copy = structuredClone(packet);
     mutate(copy);
+    if (mutateAsync) await mutateAsync(copy);
     const { ok, detail } = await expectRejection(openEnvelope(b.vault, copy), codes);
     return { ok, details: `Real envelope from encryptEnvelope, modified, then ${detail}.` };
   });
@@ -59,14 +61,14 @@ export async function runSelfTests(onResult = () => {}) {
   await tamper('Modified KEM ciphertext rejected', (p) => { p.h.pre.kemCt = flip(p.h.pre.kemCt); }, ['bad_signature']);
   await tamper('Forged sender label rejected', (p) => { p.h.from = 'selftest-carol'; }, ['conversation_mismatch', 'bad_signature']);
   await tamper('Altered recipient rejected', (p) => { p.h.toFp = 'f'.repeat(64); }, ['wrong_recipient']);
-  await tamper('Signature from a different identity rejected', (p) => {
-    p.sig = signPacket(p, createAccountVault('selftest-alice', { opkCount: 0, pqopkCount: 0 }).vault.identity.private);
-  }, ['bad_signature']);
+  await tamper('Signature from a different identity rejected', () => {}, ['bad_signature'], async (p) => {
+    p.sig = await signPacket(p, (await createAccountVault('selftest-alice', { opkCount: 0, pqopkCount: 0 })).vault.identity.private);
+  });
 
   await run('Invalid ML-KEM ciphertext is caught by AEAD (no false "success")', async () => {
     const copy = structuredClone(packet);
     copy.h.pre.kemCt = flip(copy.h.pre.kemCt);
-    copy.sig = signPacket(copy, a.vault.identity.private); // validly signed by the sender
+    copy.sig = await signPacket(copy, a.vault.identity.private); // validly signed by the sender
     const { ok, detail } = await expectRejection(openEnvelope(b.vault, copy), ['decrypt_failed']);
     return { ok, details: `ML-KEM decapsulation returns an implicit-rejection secret rather than an error; the message ${detail}.` };
   });
@@ -78,7 +80,7 @@ export async function runSelfTests(onResult = () => {}) {
   });
 
   await run('Substituted public key for a pinned contact blocked', async () => {
-    const substituted = createAccountVault('selftest-bob', { opkCount: 1, pqopkCount: 1 }).upload;
+    const substituted = (await createAccountVault('selftest-bob', { opkCount: 1, pqopkCount: 1 })).upload;
     const fakePrekeys = { identity: substituted.identity, spk: substituted.spk, pq: substituted.pqopks[0], opk: substituted.opks[0] };
     const withoutSession = { ...first.vault, sessions: {} }; // alice has pinned bob but lost the session
     const { ok, detail } = await expectRejection(encryptEnvelope(withoutSession, { peer: 'selftest-bob', text: 'x', prekeys: fakePrekeys }), ['identity_changed']);

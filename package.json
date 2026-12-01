@@ -26,6 +26,8 @@
     "@noble/post-quantum": "0.7.1",
     "@serenity-kit/opaque": "1.1.0",
     "express": "^5.1.0",
+    "mldsa-wasm": "0.0.4",
+    "mlkem-wasm": "0.0.7",
     "ws": "^8.23.1"
   },
   "devDependencies": {

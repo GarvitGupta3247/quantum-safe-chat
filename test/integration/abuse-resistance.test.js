@@ -69,7 +69,7 @@ test('register/finish needs a single-use ticket from register/start and a well-f
   await opaque.ready;
   const env = await startServer();
   try {
-    const { upload } = createAccountVault('dave', { opkCount: 1, pqopkCount: 1 });
+    const { upload } = await createAccountVault('dave', { opkCount: 1, pqopkCount: 1 });
     const { registrationRequest, clientRegistrationState } = opaque.client.startRegistration({ password: PASSWORDS.alice });
     const start = await (await fetch(`${env.base}/api/auth/register/start`, json({ username: 'dave', registrationRequest }))).json();
     const { registrationRecord } = opaque.client.finishRegistration({ clientRegistrationState, registrationResponse: start.registrationResponse, password: PASSWORDS.alice });

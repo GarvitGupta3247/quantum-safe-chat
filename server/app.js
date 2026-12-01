@@ -45,7 +45,7 @@ const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 export const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
-  "script-src 'self' 'wasm-unsafe-eval'", // WebAssembly is required by the OPAQUE/Argon2id client
+  "script-src 'self' 'wasm-unsafe-eval'", // WebAssembly: OPAQUE/Argon2id client, ML-KEM and ML-DSA engines
   "style-src 'self'",
   "font-src 'self'",
   "img-src 'self' data:",
@@ -426,16 +426,18 @@ export async function createServer({
     return wrapped && typeof wrapped === 'object' && str(wrapped.iv, 16, B64) && str(wrapped.ct, 64, B64);
   }
 
-  function validatePrekeyUpload(upload, identity, { requireSigned }) {
+  async function validatePrekeyUpload(upload, identity, { requireSigned }) {
     if (!upload || typeof upload !== 'object') return 'Missing prekeys.';
     if (requireSigned && (!upload.spk || !upload.pqspk)) return 'Signed prekeys are required.';
-    if (upload.spk && !verifySignedPrekey(upload.spk, identity, 'spk')) return 'Invalid signed prekey.';
-    if (upload.pqspk && !verifySignedPrekey(upload.pqspk, identity, 'pqspk')) return 'Invalid ML-KEM last-resort prekey.';
+    if (upload.spk && !await verifySignedPrekey(upload.spk, identity, 'spk')) return 'Invalid signed prekey.';
+    if (upload.pqspk && !await verifySignedPrekey(upload.pqspk, identity, 'pqspk')) return 'Invalid ML-KEM last-resort prekey.';
     const opks = upload.opks ?? [];
     const pqopks = upload.pqopks ?? [];
     if (!Array.isArray(opks) || !Array.isArray(pqopks) || opks.length > MAX_OPKS || pqopks.length > MAX_PQOPKS) return 'Too many prekeys.';
     if (!opks.every(validOneTimePrekey)) return 'Invalid one-time prekey.';
-    if (!pqopks.every((record) => verifySignedPrekey(record, identity, 'pqopk'))) return 'Invalid ML-KEM one-time prekey.';
+    // Await every check: `.every()` on promises would treat each pending check as true.
+    const pqopkChecks = await Promise.all(pqopks.map((record) => verifySignedPrekey(record, identity, 'pqopk')));
+    if (!pqopkChecks.every((valid) => valid === true)) return 'Invalid ML-KEM one-time prekey.';
     return null;
   }
 
@@ -517,10 +519,10 @@ export async function createServer({
     const { registrationRecord, registrationId, identity, prekeys, vault, migrationToken } = req.body ?? {};
     if (!validUsername(username)) return res.status(400).json({ error: 'Invalid username.' });
     let identityFp;
-    try { identityFp = verifyIdentityBundle(identity, username); } catch {
+    try { identityFp = await verifyIdentityBundle(identity, username); } catch {
       return res.status(400).json({ error: 'Invalid identity bundle.' });
     }
-    const prekeyError = validatePrekeyUpload(prekeys, identity, { requireSigned: true });
+    const prekeyError = await validatePrekeyUpload(prekeys, identity, { requireSigned: true });
     if (prekeyError) return res.status(400).json({ error: prekeyError });
     if (!vault || !validWrappedDek(vault.wrappedDek) || !validVaultBlob(vault.blob)) return res.status(400).json({ error: 'Invalid encrypted vault.' });
     if (!validOpaqueRecord(registrationRecord)) return res.status(400).json({ error: 'Invalid registration record.' });
@@ -681,7 +683,7 @@ export async function createServer({
 
   app.post('/api/prekeys', largeJson, requireUser, async (req, res) => {
     const user = store.users[req.username];
-    const error = validatePrekeyUpload(req.body, user.identity, { requireSigned: false });
+    const error = await validatePrekeyUpload(req.body, user.identity, { requireSigned: false });
     if (error) return res.status(400).json({ error });
     const previous = structuredClone(user.prekeys);
     applyPrekeys(user, req.body);

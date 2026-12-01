@@ -141,12 +141,12 @@ try {
     assert.ok(statuses.length >= 10 && statuses.every((status) => status === 'PASS'), `statuses: ${statuses.join(',')}`);
   });
 
-  await step('benchmark runs and reports the pure-JS vs native methodology', async () => {
+  await step('benchmark runs and reports the WebAssembly vs native methodology', async () => {
     await alice.page.click('[data-view="benchmark"]');
     await alice.page.fill('#benchmarkIterations', '20');
     await alice.page.click('#runBenchmarks');
     await alice.page.waitForSelector('.results-table', { timeout: 120000 });
-    assert.ok((await alice.page.textContent('.tool-page')).includes('pure JavaScript'));
+    assert.ok((await alice.page.textContent('.tool-page')).includes('WebAssembly'));
   });
 
   await step('exported research report contains no secrets or secret-derived digests (N1)', async () => {

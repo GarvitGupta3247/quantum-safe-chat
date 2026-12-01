@@ -36,8 +36,8 @@ export function conversationId(userA, userB) {
 
 // ----- Account creation and prekeys -------------------------------------------------------------
 
-export function createAccountVault(username, { opkCount = 20, pqopkCount = 10 } = {}) {
-  const { privateIdentity, bundle } = generateIdentity(username);
+export async function createAccountVault(username, { opkCount = 20, pqopkCount = 10 } = {}) {
+  const { privateIdentity, bundle } = await generateIdentity(username);
   const vault = {
     format: 'qsc-vault-v1',
     username,
@@ -52,29 +52,29 @@ export function createAccountVault(username, { opkCount = 20, pqopkCount = 10 } 
     outbox: [],
     securityLog: [],
   };
-  const { vault: withPrekeys, upload } = generatePrekeys(vault, { opkCount, pqopkCount, rotateSigned: true });
+  const { vault: withPrekeys, upload } = await generatePrekeys(vault, { opkCount, pqopkCount, rotateSigned: true });
   return { vault: withPrekeys, upload: { identity: bundle, ...upload } };
 }
 
-export function generatePrekeys(vault, { opkCount = 0, pqopkCount = 0, rotateSigned = false } = {}) {
+export async function generatePrekeys(vault, { opkCount = 0, pqopkCount = 0, rotateSigned = false } = {}) {
   const v = { ...vault, prekeys: structuredClone(vault.prekeys) };
   const { private: priv, bundle } = v.identity;
   const upload = { spk: null, pqspk: null, opks: [], pqopks: [] };
   const nextId = () => { const id = v.prekeys.nextId; v.prekeys.nextId += 1; return id; };
   if (rotateSigned) {
     for (const kind of ['spk', 'pqspk']) {
-      const { record, priv: secret } = createSignedPrekey(kind, nextId(), priv, bundle);
+      const { record, priv: secret } = await createSignedPrekey(kind, nextId(), priv, bundle);
       v.prekeys[kind] = [{ id: record.id, pub: record.pub, priv: secret, createdAt: record.createdAt }, ...v.prekeys[kind]].slice(0, KEEP_SIGNED_PREKEYS);
       upload[kind] = record;
     }
   }
   for (let i = 0; i < opkCount; i += 1) {
-    const { record, priv: secret } = createOneTimePrekey(nextId());
+    const { record, priv: secret } = await createOneTimePrekey(nextId());
     v.prekeys.opk[record.id] = secret;
     upload.opks.push(record);
   }
   for (let i = 0; i < pqopkCount; i += 1) {
-    const { record, priv: secret } = createSignedPrekey('pqopk', nextId(), priv, bundle);
+    const { record, priv: secret } = await createSignedPrekey('pqopk', nextId(), priv, bundle);
     v.prekeys.pqopk[record.id] = { pub: record.pub, priv: secret };
     upload.pqopks.push(record);
   }
@@ -106,16 +106,16 @@ export function contactStatus(vault, peer) {
 }
 
 // Compare a server-provided identity bundle with the pinned identity. Never re-pins on its own.
-export function checkPeerIdentity(vault, peer, bundle) {
-  const fp = verifyIdentityBundle(bundle, peer);
+export async function checkPeerIdentity(vault, peer, bundle) {
+  const fp = await verifyIdentityBundle(bundle, peer);
   const contact = vault.contacts[peer];
   if (!contact) return { state: 'new', fp };
   if (contact.fp === fp) return { state: 'match', fp };
   return { state: 'changed', fp, pinnedFp: contact.fp };
 }
 
-export function recordIdentityChange(vault, peer, bundle) {
-  const fp = verifyIdentityBundle(bundle, peer);
+export async function recordIdentityChange(vault, peer, bundle) {
+  const fp = await verifyIdentityBundle(bundle, peer);
   const contact = vault.contacts[peer];
   if (!contact || contact.fp === fp) return vault;
   return { ...vault, contacts: { ...vault.contacts, [peer]: { ...contact, pendingChange: { fp, bundle, detectedAt: Date.now() } } } };
@@ -163,7 +163,7 @@ function signaturePayload(packet) {
   return encodeCanonical('QSC-ENVELOPE-SIG-v1', [...headerFields(packet), fromBase64(packet.ct)]);
 }
 
-export function signPacket(packet, privateIdentity) {
+export async function signPacket(packet, privateIdentity) {
   return hybridSign(signaturePayload(packet), privateIdentity);
 }
 
@@ -256,12 +256,12 @@ export function needsPrekeys(vault, peer) {
   return !sendableSession(vault.sessions[peer]);
 }
 
-function verifyPeerPrekeys(prekeys, peer) {
+async function verifyPeerPrekeys(prekeys, peer) {
   const peerBundle = prekeys?.identity;
-  const fp = verifyIdentityBundle(peerBundle, peer);
-  if (!verifySignedPrekey(prekeys.spk, peerBundle, 'spk')) throw new ProtocolError('bad_prekey_signature', 'Signed prekey signature is invalid.');
+  const fp = await verifyIdentityBundle(peerBundle, peer);
+  if (!await verifySignedPrekey(prekeys.spk, peerBundle, 'spk')) throw new ProtocolError('bad_prekey_signature', 'Signed prekey signature is invalid.');
   const pqKind = prekeys.pq?.kind;
-  if (!['pqspk', 'pqopk'].includes(pqKind) || !verifySignedPrekey(prekeys.pq, peerBundle, pqKind)) {
+  if (!['pqspk', 'pqopk'].includes(pqKind) || !await verifySignedPrekey(prekeys.pq, peerBundle, pqKind)) {
     throw new ProtocolError('bad_prekey_signature', 'ML-KEM prekey signature is invalid.');
   }
   if (prekeys.opk !== null && !validOneTimePrekey(prekeys.opk)) throw new ProtocolError('malformed', 'Invalid one-time prekey.');
@@ -280,16 +280,16 @@ export async function encryptEnvelope(vault, { peer, text, prekeys = null, messa
 
   if (!session) {
     if (!prekeys) throw new ProtocolError('needs_prekeys', 'Prekeys are required to start a session.');
-    const fp = verifyPeerPrekeys(prekeys, peer);
+    const fp = await verifyPeerPrekeys(prekeys, peer);
     if (contact && contact.fp !== fp) throw new ProtocolError('identity_changed', `${peer}'s identity key changed. Verify it before sending.`);
-    const { sk, ad, header, peerRatchetPublic } = initiate({
+    const { sk, ad, header, peerRatchetPublic } = await initiate({
       myPrivate: vault.identity.private, myBundle: vault.identity.bundle, peerBundle: prekeys.identity,
       spk: prekeys.spk, pq: prekeys.pq, opk: prekeys.opk,
     });
     const sid = toBase64(randomBytes(16));
     session = {
       sid, role: 'initiator', peerFp: fp, ad: toBase64(ad), createdAt: Date.now(),
-      ratchet: initInitiator(sk, peerRatchetPublic, { pq: true }),
+      ratchet: await initInitiator(sk, peerRatchetPublic, { pq: true }),
       pre: { identity: vault.identity.bundle, ...header },
     };
     peerSessions.list[sid] = session;
@@ -311,7 +311,7 @@ export async function encryptEnvelope(vault, { peer, text, prekeys = null, messa
     associatedData(session.ad, { v: PROTOCOL_VERSION, h: { ...base, ...rh, pre }, ct: '' })
   ));
   const packet = { v: PROTOCOL_VERSION, h: { ...base, ...header, pre }, ct: toBase64(ciphertext) };
-  packet.sig = signPacket(packet, vault.identity.private);
+  packet.sig = await signPacket(packet, vault.identity.private);
 
   peerSessions.list[session.sid] = { ...session, ratchet: state };
   return {
@@ -354,10 +354,10 @@ export async function openEnvelope(vault, packet, { now = Date.now() } = {}) {
     if (h.t !== 'prekey') throw new ProtocolError('unknown_session', 'No session exists for this message.');
     if (seen.sessions.includes(h.sid)) throw new ProtocolError('replay', 'Session-establishment message replayed.');
     senderBundle = h.pre.identity;
-    const fp = verifyIdentityBundle(senderBundle, peer);
+    const fp = await verifyIdentityBundle(senderBundle, peer);
     if (fp !== h.fromFp) throw new ProtocolError('bad_signature', 'Sender identity does not match the claimed fingerprint.');
   }
-  if (!hybridVerify(signaturePayload(packet), packet.sig, senderBundle)) {
+  if (!await hybridVerify(signaturePayload(packet), packet.sig, senderBundle)) {
     throw new ProtocolError('bad_signature', 'Sender signature is invalid.');
   }
 
@@ -379,7 +379,7 @@ export async function openEnvelope(vault, packet, { now = Date.now() } = {}) {
     const pq = pre.pqKind === 'pqspk' ? findSignedPrekey(vault, 'pqspk', pre.pqId) : vault.prekeys.pqopk[pre.pqId];
     const opkPriv = pre.opkId === null ? null : vault.prekeys.opk[pre.opkId];
     if (!spk || !pq || (pre.opkId !== null && !opkPriv)) throw new ProtocolError('stale_prekey', 'Referenced prekeys are not available (already used or rotated out).');
-    const { sk, ad } = respond({
+    const { sk, ad } = await respond({
       myPrivate: vault.identity.private, myBundle: vault.identity.bundle, peerBundle: senderBundle,
       header: pre, spkPriv: spk.priv, pqPriv: pq.priv, pqPub: pq.pub, opkPriv,
     });
