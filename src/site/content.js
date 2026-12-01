@@ -50,17 +50,18 @@ export const features = {
   pills: ['Not the server', 'Not the operator', 'Not later'],
 };
 
+// Laid out like the original's services: each title is two words with a small icon between them.
 export const how = {
-  eyebrow: 'How a message travels',
-  heading: 'How it works',
+  eyebrow: 'How it works',
+  heading: ['Seven steps,', 'zero peeking'],
   steps: [
-    { title: 'Sign in', text: 'OPAQUE checks your password without the server ever seeing it.' },
-    { title: 'Unlock', text: 'Your private keys sit in an encrypted vault that only this browser can open.' },
-    { title: 'Handshake', text: 'PQXDH mixes X25519 and ML-KEM-768 into one shared secret.' },
-    { title: 'Ratchet', text: 'Every message gets a fresh key, so one leaked key cannot unlock the rest.' },
-    { title: 'Sign', text: 'Ed25519 and ML-DSA-65 prove each message really came from its sender.' },
-    { title: 'Relay', text: 'The server holds only ciphertext until it is delivered.' },
-    { title: 'Verify', text: 'Compare safety numbers once to rule out a swapped key.' },
+    { title: ['Sign', 'in'], text: 'OPAQUE checks your password without the server ever seeing it.' },
+    { title: ['Unlock', 'keys'], text: 'Your private keys sit in an encrypted vault that only this browser can open.' },
+    { title: ['Hybrid', 'handshake'], text: 'PQXDH mixes X25519 and ML-KEM-768 into one shared secret.' },
+    { title: ['Ratchet', 'forward'], text: 'Every message gets a fresh key, so one leaked key cannot unlock the rest.' },
+    { title: ['Sign', 'twice'], text: 'Ed25519 and ML-DSA-65 prove each message really came from its sender.' },
+    { title: ['Blind', 'relay'], text: 'The server holds only ciphertext until it is delivered.' },
+    { title: ['Verify', 'once'], text: 'Compare safety numbers once to rule out a swapped key.' },
   ],
 };
 

@@ -4,7 +4,7 @@
 // CSP note: no style attributes. Stagger delays are literal Tailwind classes ([--d:120ms]) so
 // Tailwind can see them; scroll-linked values are written through the CSSOM.
 import { about, algorithms, cycle, faq, features, footer, hero, how, intro, nav, site } from './content.js';
-import { art, faqArt, heroScene } from './art.js';
+import { art, faqArt, heroScene, howIcons } from './art.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -166,20 +166,25 @@ function featuresMarkup() {
 }
 
 function howMarkup() {
+  // Like the original's services: eyebrow left, heading offset right; a thick orange path draws over
+  // a faint track as you scroll; each step is a two-word title with an icon between the words and a
+  // tilted pill across it, zig-zagging right, left, centre.
+  const PATH = 'M1040 60 C 820 40, 700 160, 760 300 C 800 400, 700 420, 660 340 C 600 220, 380 300, 220 420 C 120 500, 160 640, 300 700 C 460 770, 560 820, 520 980 C 480 1100, 700 1100, 820 1180 C 940 1260, 900 1400, 720 1440 C 520 1480, 220 1500, 200 1640 C 180 1760, 420 1800, 560 1880 C 660 1920, 650 1950, 620 1960';
   return `
   <section id="how" class="relative overflow-hidden bg-cream ${pad}">
-    <svg class="pointer-events-none absolute inset-0 hidden size-full lg:block" viewBox="0 0 1000 2000" preserveAspectRatio="none" aria-hidden="true">
-      <path data-service-path class="service-path stroke-signal-orange" pathLength="1" fill="none" stroke-width="14" stroke-linecap="round" vector-effect="non-scaling-stroke" d="M620 0 C 900 140, 980 300, 760 380 S 300 420, 360 620 S 900 760, 820 900 S 260 1040, 300 1240 S 880 1380, 760 1520 S 340 1660, 420 1820 S 700 1960, 640 2000"/>
+    <svg class="how-path pointer-events-none absolute inset-0 hidden size-full lg:block" viewBox="0 0 1000 2000" preserveAspectRatio="none" aria-hidden="true">
+      <path class="how-track" fill="none" vector-effect="non-scaling-stroke" d="${PATH}"/>
+      <path data-service-path class="service-path how-line" pathLength="1" fill="none" vector-effect="non-scaling-stroke" d="${PATH}"/>
     </svg>
-    <div data-reveal class="relative mb-64 flex flex-col gap-16 lg:mb-96">
-      ${eyebrowEl(how.eyebrow)}
-      <h2 class="font-headline text-52 uppercase leading-85 md:text-100">${maskLines([how.heading])}</h2>
+    <div data-reveal class="relative mb-96 grid gap-16 lg:mb-160 lg:grid-cols-12 lg:gap-24">
+      <div class="lg:col-span-3">${eyebrowEl(how.eyebrow)}</div>
+      <h2 class="font-headline text-52 uppercase leading-85 text-ink-black md:text-100 lg:col-span-9">${maskLines(how.heading)}</h2>
     </div>
-    <ol class="relative flex flex-col gap-64 lg:gap-96">
+    <ol class="relative flex flex-col gap-64 lg:gap-160">
       ${how.steps.map((step, i) => `
-      <li data-reveal class="flex flex-col gap-16 md:flex-row md:items-center md:gap-24 ${i % 2 ? 'lg:justify-end' : 'lg:justify-start lg:pl-96'}">
-        <h3 class="font-headline text-52 uppercase leading-80 text-ember-ink md:text-64">${maskLines([step.title])}</h3>
-        <p class="pop w-full rounded-pill hairline border-signal-orange bg-off-white px-16 py-12 text-14 leading-140 text-ink-black md:w-1/2 lg:w-1/4 ${D[180]}">${esc(step.text)}</p>
+      <li data-reveal class="how-step" data-pos="${i % 3}">
+        <h3 class="how-title font-headline text-52 uppercase leading-85 text-ember-ink md:text-80"><span class="sr-only">Step ${i + 1}: </span>${maskLines([step.title[0]])}<svg viewBox="0 0 80 80" class="pop feature-art how-icon ${D[200]}" aria-hidden="true">${howIcons[i]()}</svg>${maskLines([step.title[1]], [90])}</h3>
+        <p class="pop how-pill rounded-pill hairline border-signal-orange bg-off-white px-16 py-12 text-14 leading-140 text-ember-ink ${D[260]}">${esc(step.text)}</p>
       </li>`).join('')}
     </ol>
   </section>`;

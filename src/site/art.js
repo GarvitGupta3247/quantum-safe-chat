@@ -195,3 +195,24 @@ export function faqArt() {
       <path class="a-fill a-line" d="${arrow}"/>
     </g>`;
 }
+
+// ---------------------------------------------------------------------------------------------
+// "How it works" step icons (80×80), set between the two words of each step title like the
+// original's little bulb and letter-dice. Order matches content.how.steps.
+const icon = (body) => `<g class="art-base">${body}</g>`;
+export const howIcons = [
+  // Sign in: a key.
+  () => icon(key('translate(18 50) rotate(-34)', 'a-fill', 0.3)),
+  // Unlock: an open padlock.
+  () => icon(`<path class="a-line" d="M28 38 V 26 a 12 12 0 0 1 24 0 V 22"/><rect class="a-fill a-line" x="16" y="36" width="48" height="36" rx="8"/><circle class="a-ink" cx="40" cy="50" r="5"/><path class="a-line" d="M40 54 V 62"/>`),
+  // Handshake: two linked rings, one classical, one post-quantum.
+  () => icon(`<circle class="a-paper a-line" cx="30" cy="40" r="18"/><circle class="a-fill a-line" cx="50" cy="40" r="18"/><path class="a-line" d="M38 25 A 18 18 0 0 1 38 55"/>`),
+  // Ratchet: the one-way wheel.
+  () => icon(`<path class="a-fill a-line" d="${ratchet(40, 40, 32, 24, 10)}"/><circle class="a-paper a-line" cx="40" cy="40" r="9"/>`),
+  // Sign: a pen nib.
+  () => icon(`<path class="a-fill a-line" d="M40 8 L 62 36 L 48 70 H 32 L 18 36 Z"/><path class="a-line" d="M40 40 V 70"/><circle class="a-paper a-line" cx="40" cy="38" r="6"/>`),
+  // Relay: a sealed envelope.
+  () => icon(`<rect class="a-paper a-line" x="10" y="20" width="60" height="42" rx="6"/><path class="a-line" d="M10 24 L 40 46 L 70 24"/><circle class="a-fill a-line" cx="40" cy="48" r="9"/>`),
+  // Verify: a badge with a tick.
+  () => icon(`<path class="a-fill a-line" d="${wobble(40, 40, 28, { waves: 10, depth: 0.08 })}"/><path class="a-line" d="M28 40 L 37 49 L 54 30"/>`),
+];

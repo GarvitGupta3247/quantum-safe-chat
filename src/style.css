@@ -215,6 +215,26 @@
 
 .service-path { stroke-dasharray: 1; stroke-dashoffset: 1; }
 
+/* How it works: thick orange path over a faint track; two-word titles split by an icon; a tilted
+   pill across each title; steps zig-zag right, left, centre on desktop. */
+.how-track, .how-line { stroke-width: 18; stroke-linecap: round; stroke-linejoin: round; }
+.how-track { stroke: var(--color-signal-orange); stroke-opacity: 0.22; }
+.how-line { stroke: var(--color-signal-orange); }
+.how-step { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-16); }
+.how-title { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.18em; }
+.how-title .how-icon { flex-shrink: 0; width: 0.95em; height: 0.95em; rotate: -8deg; }
+.how-step:nth-child(even) .how-icon { rotate: 6deg; }
+.how-icon .a-line { stroke-width: 4; }
+.how-pill { max-width: 20rem; rotate: -3deg; }
+@media (width >= 62rem) {
+  .how-step { width: fit-content; }
+  .how-title { flex-wrap: nowrap; white-space: nowrap; font-size: var(--text-64); }
+  .how-step[data-pos="0"] { margin-left: auto; margin-right: 6%; }
+  .how-step[data-pos="1"] { margin-left: 6%; }
+  .how-step[data-pos="2"] { margin-left: 22%; }
+  .how-pill { position: absolute; right: -2%; bottom: -2.4em; }
+}
+
 /* --- Pressables ------------------------------------------------------------------------- */
 .nav-pill, .cta, .faq-question, .feature-link, .menu-toggle, .pill-button, .round-button, .tab, .contact {
   transition: transform 160ms var(--ease-out), background-color 150ms ease, color 150ms ease;
