@@ -201,8 +201,31 @@
   transition: opacity 600ms var(--ease-out), translate 600ms var(--ease-out);
   @starting-style { opacity: 0; translate: 0 calc(var(--spacing-8) * -1); }
 }
-.reveal-word { color: var(--color-ember-ink); transition: color 200ms ease; }
-.reveal-word[data-lit="true"] { color: var(--color-ink-black); }
+/* About (the original's "a bit about us"): a sticky full-screen stage; letters go from ember ink
+   (unread, still readable) through a signal-orange pen tip to black. */
+.about-stage {
+  position: sticky; top: 0; display: flex; min-height: 100svh; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--spacing-32); padding: var(--spacing-96) var(--spacing-16); text-align: center;
+}
+.about-copy { position: relative; width: 100%; max-width: 62rem; }
+.about-word { display: inline-block; white-space: nowrap; }
+.about-char { color: var(--color-ember-ink); }
+.about-char[data-state="read"] { color: var(--color-ink-black); }
+.about-pills { position: absolute; inset: 0; pointer-events: none; }
+.about-pill {
+  position: absolute; opacity: 0; scale: 0.6; white-space: nowrap;
+  transition: opacity 250ms var(--ease-out), scale 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.about-pill[data-shown="true"] { opacity: 1; scale: 1; }
+.about-pill[data-pill="0"] { top: 6%; right: -16%; rotate: -4deg; }
+.about-pill[data-pill="1"] { top: 46%; left: -18%; rotate: 5deg; }
+.about-pill[data-pill="2"] { bottom: -4%; right: -12%; rotate: -3deg; }
+[data-static="true"] .about-stage { position: static; }
+/* Below desktop there are no side margins, so the pills line up under the text instead of covering it. */
+@media (width < 62rem) {
+  .about-pills { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-8); margin-top: var(--spacing-32); }
+  .about-pill { position: static; }
+}
 
 .marquee { overflow: clip; container-type: inline-size; }
 .marquee-track { display: flex; width: max-content; animation: marquee 36s linear infinite; }

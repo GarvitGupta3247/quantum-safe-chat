@@ -99,15 +99,22 @@ function heroMarkup() {
 }
 
 function aboutMarkup() {
-  const words = about.text.split(' ');
+  // Like the original: the section holds still while a huge centred paragraph is written in letter
+  // by letter as you scroll (unread ember, a bright orange pen tip, read black), and three tilted
+  // orange pills pop in over the text along the way.
+  const words = about.text.split(' ').map((word) => `<span class="about-word">${[...word].map((ch) => `<span class="about-char" data-char>${esc(ch)}</span>`).join('')}</span>`).join(' ');
   return `
-  <section id="about" class="bg-cream ${pad}">
-    <div data-reveal class="mx-auto flex w-full flex-col items-center gap-32 text-center md:w-5/6 lg:w-3/4 lg:gap-48">
-      ${eyebrowEl(about.eyebrow)}
-      <p data-scroll-text class="font-headline text-32 leading-105 md:text-52 lg:text-80">${words.map((word, i) => `<span data-word data-lit="false" class="reveal-word">${esc(word)}${i < words.length - 1 ? ' ' : ''}</span>`).join('')}</p>
-      <ul class="flex flex-wrap justify-center gap-12">
-        ${about.pills.map((pill, i) => `<li class="pop rounded-pill bg-signal-orange px-24 py-12 text-14 font-medium leading-120 text-ink-black ${['-rotate-3', 'rotate-2', '-rotate-1'][i]} ${D[[0, 70, 120][i]]}">${esc(pill)}</li>`).join('')}
-      </ul>
+  <section id="about" class="bg-cream">
+    <div class="about-scroller" data-about>
+      <div class="about-stage">
+        <p class="${eyebrow}">${esc(about.eyebrow)}</p>
+        <div class="about-copy">
+          <p class="about-text font-headline text-32 leading-105 md:text-52 lg:text-64"><span class="sr-only">${esc(about.text)}</span><span aria-hidden="true">${words}</span></p>
+          <ul class="about-pills" aria-label="In short">
+            ${about.pills.map((pill, i) => `<li class="about-pill rounded-pill bg-signal-orange px-24 py-12 text-14 font-medium leading-120 text-ink-black" data-pill="${i}" data-shown="false">${esc(pill)}</li>`).join('')}
+          </ul>
+        </div>
+      </div>
     </div>
   </section>`;
 }
@@ -386,22 +393,37 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
   });
   cleanups.push(() => observer.disconnect());
 
-  // Read-as-you-scroll paragraph.
-  const text = root.querySelector('[data-scroll-text]');
-  if (text) {
-    const spans = [...text.querySelectorAll('[data-word]')];
-    let lastLit = -1;
-    updaters.push(() => {
-      const rect = text.getBoundingClientRect();
-      const vh = window.innerHeight;
-      const start = vh * 0.85;
-      const end = vh * 0.45;
-      const progress = Math.min(1, Math.max(0, (start - rect.top) / (start - end + rect.height)));
-      const lit = Math.round(progress * spans.length);
-      if (lit === lastLit) return;
-      lastLit = lit;
-      spans.forEach((span, i) => { span.dataset.lit = String(i < lit); });
-    });
+  // About: the stage holds still for a few screens while the paragraph is written in, letter by
+  // letter, behind a short orange "pen tip"; each pill pops in once the writing passes it.
+  const aboutBox = root.querySelector('[data-about]');
+  if (aboutBox) {
+    const chars = [...aboutBox.querySelectorAll('[data-char]')];
+    const pills = [...aboutBox.querySelectorAll('[data-pill]')];
+    const marks = [0.3, 0.6, 0.9];
+    const TIP = 8;
+    if (reduced) {
+      aboutBox.dataset.static = 'true';
+      chars.forEach((ch) => { ch.dataset.state = 'read'; });
+      pills.forEach((pill) => { pill.dataset.shown = 'true'; });
+    } else {
+      aboutBox.style.height = '300svh';
+      let last = -1;
+      updaters.push(() => {
+        const rect = aboutBox.getBoundingClientRect();
+        const span = rect.height - window.innerHeight;
+        const p = span > 0 ? Math.min(1, Math.max(0, -rect.top / span)) : 1;
+        const head = Math.round(p * (chars.length + TIP));
+        if (head === last) return;
+        last = head;
+        chars.forEach((ch, i) => {
+          const ahead = head - i; // how far the pen has passed this letter
+          if (ahead >= TIP) { ch.dataset.state = 'read'; ch.style.color = ''; }
+          else if (ahead > 0) { ch.dataset.state = 'tip'; ch.style.color = `color-mix(in srgb, var(--color-signal-orange) ${Math.round(100 - (ahead / TIP) * 100)}%, var(--color-ink-black))`; }
+          else { ch.dataset.state = 'unread'; ch.style.color = ''; }
+        });
+        pills.forEach((pill, i) => { pill.dataset.shown = String(p >= marks[i]); });
+      });
+    }
   }
 
   // Feature cards: the picture opens out of a small clip and settles from a tilt as it scrolls in.
