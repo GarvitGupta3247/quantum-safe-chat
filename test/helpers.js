@@ -46,7 +46,7 @@ class MemoryStorage {
 
 // A ChatClient wired for Node: cookie jar, `ws` sockets carrying the cookie, and a recorder of every
 // byte the client sends or receives, so tests can assert on actual network payloads.
-export function makeClient(base, { storage = new MemoryStorage() } = {}) {
+export function makeClient(base, { storage = new MemoryStorage(), vaultBudget } = {}) {
   // Cookie jar keyed by name (session and device cookies). `jar.cookie` is the Cookie header value.
   const jar = { cookie: null, values: new Map() };
   const network = [];
@@ -72,7 +72,7 @@ export function makeClient(base, { storage = new MemoryStorage() } = {}) {
     socket.on('message', (data) => network.push({ direction: 'ws-in', data: data.toString() }));
     return socket;
   };
-  const client = new ChatClient({ baseUrl: base, fetch: fetchImpl, createWebSocket, storage });
+  const client = new ChatClient({ baseUrl: base, fetch: fetchImpl, createWebSocket, storage, ...(vaultBudget ? { vaultBudget } : {}) });
   liveClients.add(client);
   client.network = network;
   client.jar = jar;

@@ -6,9 +6,9 @@ import * as opaque from '@serenity-kit/opaque';
 import { identityFingerprint, ProtocolError, safetyNumber as computeSafetyNumber } from './identity.js';
 import {
   acceptIdentityChange, checkPeerIdentity, contactStatus, createAccountVault, encryptEnvelope, generatePrekeys,
-  needsPrekeys, openEnvelope, recordIdentityChange, setVerified,
+  needsPrekeys, openEnvelope, planPrekeyMaintenance, recordIdentityChange, setVerified,
 } from './envelope.js';
-import { deriveKek, generateDek, openVault, sealVault, unwrapDek, wrapDek } from './vault.js';
+import { deriveKek, fitVaultToBudget, generateDek, openVault, sealVault, unwrapDek, VAULT_PLAINTEXT_BUDGET, wrapDek } from './vault.js';
 import { checkPassword, KEY_STRETCHING } from './password.js';
 import { decryptLegacyEnvelope, removeLegacyLocalKey, unlockLegacyBundle } from './legacy.js';
 import { wipe } from './bytes.js';
@@ -16,7 +16,6 @@ import { wipe } from './bytes.js';
 const MAX_HISTORY_PER_CONTACT = 1000;
 const MAX_QUARANTINE = 50;
 const MAX_SECURITY_LOG = 100;
-const SPK_ROTATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export class ApiError extends Error {
   constructor(status, message, body) {
@@ -41,8 +40,11 @@ export class ChatClient {
   #dirty = false; // in-memory vault has changes that may be saved lazily
   #maintaining = null;
   #maintainAgain = false;
+  #budget = VAULT_PLAINTEXT_BUDGET;
 
-  constructor({ baseUrl = '', fetch: fetchImpl, createWebSocket, wsUrl, storage = null } = {}) {
+  // `vaultBudget` exists so tests can exercise history trimming without megabytes of messages.
+  constructor({ baseUrl = '', fetch: fetchImpl, createWebSocket, wsUrl, storage = null, vaultBudget = VAULT_PLAINTEXT_BUDGET } = {}) {
+    this.#budget = vaultBudget;
     this.baseUrl = baseUrl;
     this.fetchImpl = fetchImpl ?? ((...args) => globalThis.fetch(...args));
     this.createWebSocket = createWebSocket ?? ((url) => new globalThis.WebSocket(url));
@@ -114,9 +116,10 @@ export class ChatClient {
     const { vault, upload } = createAccountVault(username);
     this.#trace('Identity and prekeys generated', 'success', `Ed25519 + ML-DSA-65 signing identity, X25519 identity key, signed X25519 and ML-KEM-768 prekeys, ${upload.opks.length} one-time X25519 and ${upload.pqopks.length} one-time ML-KEM-768 prekeys.`);
     if (migration?.history) vault.history = migration.history;
+    const fitted = fitVaultToBudget(vault, this.#budget).vault; // migrated history must also fit the server's cap
     const dek = generateDek();
     const wrappedDek = await wrapDek(await deriveKek(exportKey, username), dek, username);
-    const blob = await sealVault(dek, username, 1, vault);
+    const blob = await sealVault(dek, username, 1, fitted);
     await this.#request('/api/auth/register/finish', {
       method: 'POST',
       body: {
@@ -126,8 +129,8 @@ export class ChatClient {
       },
     });
     this.#trace('Encrypted vault stored', 'success', 'Identity keys, prekeys and sessions are stored on the server only as AES-256-GCM ciphertext under a key wrapped by the OPAQUE export key.');
-    this.#activate(username, vault, dek, 1);
-    return { username, fingerprint: vault.identity.fp };
+    this.#activate(username, fitted, dek, 1);
+    return { username, fingerprint: fitted.identity.fp };
   }
 
   async login(username, password) {
@@ -226,6 +229,7 @@ export class ChatClient {
       // Rotate the data key as well, so an old wrapped key plus the old password opens nothing new.
       const dek = generateDek();
       const wrappedDek = await wrapDek(await deriveKek(exportKey, username), dek, username);
+      this.#fitToBudget();
       const blob = await sealVault(dek, username, this.#version + 1, this.#vault);
       const response = await this.#request('/api/auth/password/finish', { method: 'POST', body: { registrationRecord, wrappedDek, blob, expectedVersion: this.#version } });
       wipe(this.#dek);
@@ -258,7 +262,18 @@ export class ChatClient {
     return this.username;
   }
 
+  // Keeps the vault under the server's size cap (see fitVaultToBudget). Trimming is recorded in the
+  // security log so the user can see why old messages disappeared.
+  #fitToBudget() {
+    const { vault, trimmed } = fitVaultToBudget(this.#vault, this.#budget);
+    if (!trimmed) return;
+    this.#vault = vault;
+    this.#logSecurity('history_trimmed', 'this device', `${trimmed} oldest stored items removed to stay within the vault size limit.`);
+    this.#trace('Old history trimmed', 'info', `${trimmed} oldest stored messages or quarantined packets were removed so the encrypted vault stays within the server's size limit.`);
+  }
+
   async #save() {
+    this.#fitToBudget();
     const blob = await sealVault(this.#dek, this.username, this.#version + 1, this.#vault);
     try {
       const { version } = await this.#request('/api/vault', { method: 'PUT', body: { expectedVersion: this.#version, blob } });
@@ -319,9 +334,8 @@ export class ChatClient {
 
   async #maintainPrekeysOnce() {
     const me = await this.#request('/api/me');
-    const needOpk = me.prekeys.opks < 10 ? 20 : 0;
-    const needPq = me.prekeys.pqopks < 5 ? 10 : 0;
-    const rotate = !me.prekeys.spkCreatedAt || Date.now() - me.prekeys.spkCreatedAt > SPK_ROTATION_MS;
+    if (!this.#vault) return;
+    const { opkCount: needOpk, pqopkCount: needPq, rotateSigned: rotate } = planPrekeyMaintenance(this.#vault, me.prekeys);
     if (!needOpk && !needPq && !rotate) return;
     await this.#exclusive(async () => {
       const { vault, upload } = generatePrekeys(this.#vault, { opkCount: needOpk, pqopkCount: needPq, rotateSigned: rotate });

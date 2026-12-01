@@ -162,6 +162,18 @@ run against the real server and real `ChatClient` code paths:
    `opaque-ke` crate. The hybrid constructions limit, but do not eliminate, this risk. All JavaScript
    cryptography is subject to timing side channels the JS engine may introduce.
 9. **No independent review** of this protocol composition or implementation has been performed.
+10. **Bounded storage means old history can be pushed out.** The vault is kept under 5 MB of
+    plaintext so the server (8 MiB ciphertext cap) always accepts it; before the December 2026
+    re-audit a single contact could push an account past the cap and lock it out of saving. Now the
+    oldest stored messages (then quarantined packets) are trimmed first and a `history_trimmed`
+    entry is written to the security log. A contact who sends a lot can therefore erase *your stored
+    copy* of older history; keys, sessions and replay state are never trimmed.
+11. **Replay state grows slowly.** Per-contact session identifiers are kept indefinitely so replayed
+    session-start messages stay rejected (worst case a few MB per year under a sustained attack,
+    bounded by the 20-per-hour prekey fetch limit).
+12. **Signed-prekey rotation** is decided from this device's own vault as well as the server's
+    report (a server claiming a fresh key can no longer stop rotation). One-time prekey counts
+    still come from the server, which can always withhold them (item 3).
 
 ## 6. Deployment requirements and remaining server powers
 

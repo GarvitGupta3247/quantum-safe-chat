@@ -77,6 +77,21 @@ export function generatePrekeys(vault, { opkCount = 0, pqopkCount = 0, rotateSig
   return { vault: v, upload };
 }
 
+export const SIGNED_PREKEY_ROTATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+// Decides what prekey maintenance to do. One-time prekey counts can only come from the server (it
+// is the one handing them out), but signed-prekey age is also read from this device's own vault: a
+// server that kept reporting a fresh `spkCreatedAt` could otherwise stop rotation indefinitely and
+// keep every new session on one long-lived signed prekey.
+export function planPrekeyMaintenance(vault, serverPrekeys, now = Date.now()) {
+  const stale = (createdAt) => !Number.isSafeInteger(createdAt) || now - createdAt > SIGNED_PREKEY_ROTATION_MS;
+  return {
+    opkCount: serverPrekeys.opks < 10 ? 20 : 0,
+    pqopkCount: serverPrekeys.pqopks < 5 ? 10 : 0,
+    rotateSigned: stale(serverPrekeys.spkCreatedAt) || stale(vault.prekeys.spk[0]?.createdAt) || stale(vault.prekeys.pqspk[0]?.createdAt),
+  };
+}
+
 // ----- Identity pinning (trust on first use + explicit verification) ----------------------------
 
 export function contactStatus(vault, peer) {
