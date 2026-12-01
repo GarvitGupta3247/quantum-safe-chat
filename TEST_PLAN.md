@@ -7,7 +7,7 @@ npm test                                  # unit + integration + attack regressi
 npm run build && npm run test:browser     # real headless Chrome against the production build
 ```
 
-## Automated suite (`npm test`, 40 tests)
+## Automated suite (`npm test`, 47 tests)
 
 | File | Covers |
 | --- | --- |
@@ -18,6 +18,7 @@ npm run build && npm run test:browser     # real headless Chrome against the pro
 | `test/integration/attack-protocol.test.js` | **F2** key substitution detected (existing and new device), forged identity quarantined; **F3** relay refuses forged sender, 16 tampering variants rejected, misdirected packet rejected; **F7** replay and session-establishment replay rejected, reordering tolerated; dropped first message and simultaneous initiation. |
 | `test/integration/session-security.test.js` | **F4** forward secrecy after device compromise; classical post-compromise healing; documented first-flight limitation without one-time prekeys. |
 | `test/integration/legacy-migration.test.js` | **F9** genuine v0.5 store (built with the original `mlkem` library) migrated on a disposable copy; plaintext local keys never used and removed; migration can be disabled. |
+| `test/integration/abuse-resistance.test.js` | Audit follow-up: no lockout of a trusted browser by distributed guessing; per-(account, IP) throttle; forged `X-Forwarded-For` ignored by default; single-use registration tickets and OPAQUE record validation; a logged-in owner replenishes drained prekeys; relay de-duplication survives a restart; one vault file per user; one vault upload per sent message; expired sessions end open sockets. |
 | `test/integration/server-hardening.test.js` | Unauthenticated access, WebSocket auth/origin, CSRF (content type + origin), CSP/headers (N3), body limits, registration validation, relay frame validation, vault compare-and-swap, logout. |
 
 ## Browser test (`npm run test:browser`, 9 steps)

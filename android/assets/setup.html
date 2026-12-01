@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'" />
+<title>QuantumSafe · Server</title>
+<style>
+  :root { --ink:#07080d; --text:#eaf2f9; --muted:#9aabbd; --dim:#607084; --line:rgba(150,205,255,.16); --cyan:#3de0ff; --magenta:#e0398f; --amber:#f5a524; --red:#ff5a6e; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--ink); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: max(28px, env(safe-area-inset-top)) 20px 32px; background: radial-gradient(circle at 20% 0%, rgba(25,195,214,.22), transparent 55%), radial-gradient(circle at 100% 100%, rgba(224,57,143,.16), transparent 50%), var(--ink); }
+  main { max-width: 520px; margin: 0 auto; }
+  .mark { width: 64px; height: 64px; border-radius: 50%; margin-bottom: 18px; background: radial-gradient(circle at 35% 30%, #1b4c66, #050b14 70%); box-shadow: 0 0 0 2px rgba(61,224,255,.6), 0 10px 24px -8px rgba(0,0,0,.7); }
+  h1 { margin: 0 0 6px; font: 600 34px/1.05 Georgia, serif; letter-spacing: -.02em; }
+  h1 b { color: var(--magenta); }
+  p { color: var(--muted); margin: 0 0 18px; }
+  .card { padding: 16px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255,255,255,.035); }
+  .card h2 { margin: 0 0 4px; font-size: 15px; }
+  .card small { display: block; color: var(--muted); margin-bottom: 12px; }
+  code { font: 12.5px ui-monospace, monospace; color: var(--cyan); }
+  input { width: 100%; height: 50px; padding: 0 14px; border-radius: 14px; border: 1px solid var(--line); background: rgba(0,0,0,.4); color: var(--text); font-size: 16px; outline: none; }
+  input:focus { border-color: var(--cyan); outline: 2px solid var(--cyan); outline-offset: 1px; }
+  button { width: 100%; height: 50px; margin-top: 10px; border-radius: 999px; border: 1px solid rgba(61,224,255,.55); color: #fff; font-weight: 700; font-size: 15px; background: linear-gradient(100deg, rgba(25,195,214,.35), rgba(224,57,143,.3) 60%, rgba(245,165,36,.25)); }
+  button.ghost { border-color: var(--line); background: none; color: var(--muted); font-weight: 600; }
+  .msg { padding: 12px 14px; border-radius: 14px; margin-bottom: 14px; font-size: 13.5px; }
+  .error { border: 1px solid rgba(255,90,110,.45); background: rgba(255,90,110,.12); color: #ffd7dc; }
+  .warn { border: 1px solid rgba(245,165,36,.4); background: rgba(245,165,36,.1); color: #ffe7bd; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="mark" aria-hidden="true"></div>
+  <h1>Choose your server<b>.</b></h1>
+  <p>QuantumSafe encrypts on this phone, but the relay that carries ciphertext runs on a server. Pick where it is.</p>
+  <div id="error" class="msg error" role="alert" hidden></div>
+
+  <div class="card">
+    <h2>Deployed server (HTTPS)</h2>
+    <small>e.g. your Render URL. Required for normal use away from your PC.</small>
+    <input id="url" type="url" inputmode="url" autocomplete="url" placeholder="https://your-app.onrender.com" />
+    <div id="warn" class="msg warn" hidden></div>
+    <button id="save" type="button">Connect</button>
+  </div>
+
+  <div class="card">
+    <h2>My PC over USB</h2>
+    <small>Run the server on your PC, connect the phone by USB with USB debugging on, then run <code>adb reverse tcp:3100 tcp:3100</code>.</small>
+    <button id="usb" class="ghost" type="button">Use http://localhost:3100</button>
+  </div>
+
+  <button id="back" class="ghost" type="button" hidden>Back to the app</button>
+  <button id="exit" class="ghost" type="button">Close app</button>
+</main>
+<script>
+  // Messages are inserted as text, never HTML: the error comes from a URL parameter.
+  const params = new URLSearchParams(location.search);
+  const current = params.get('current');
+  const errorBox = document.getElementById('error');
+  const warnBox = document.getElementById('warn');
+  const input = document.getElementById('url');
+  if (params.get('error')) { errorBox.textContent = params.get('error'); errorBox.hidden = false; }
+  if (current) { input.value = current; document.getElementById('back').hidden = false; }
+
+  // Web Crypto only works in a secure context: HTTPS, or http on this device itself.
+  function check(value) {
+    let url;
+    try { url = new URL(value.trim()); } catch { return { error: 'Enter a full address starting with https://' }; }
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && local)) return { url: url.origin + '/' };
+    if (url.protocol === 'http:') return { error: 'Plain http:// only works for localhost. Use https:// (the encryption APIs are disabled on insecure pages).' };
+    return { error: 'Only https:// addresses are supported.' };
+  }
+  function go(value) {
+    const result = check(value);
+    warnBox.hidden = !result.error;
+    warnBox.textContent = result.error || '';
+    if (result.url) location.href = 'qsc-setup://save?url=' + encodeURIComponent(result.url);
+  }
+  document.getElementById('save').addEventListener('click', () => go(input.value));
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(input.value); });
+  document.getElementById('usb').addEventListener('click', () => go('http://localhost:3100'));
+  document.getElementById('back').addEventListener('click', () => { location.href = 'qsc-setup://back'; });
+  document.getElementById('exit').addEventListener('click', () => { location.href = 'qsc-setup://exit'; });
+</script>
+</body>
+</html>

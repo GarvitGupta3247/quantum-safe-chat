@@ -3,12 +3,12 @@
 // without guessing the password (and each guess costs a full Argon2id evaluation).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import * as opaque from '@serenity-kit/opaque';
+import { readStoreFromDisk } from '../../server/app.js';
 import { KEY_STRETCHING } from '../../src/protocol/password.js';
 import { deriveKek, openVault, unwrapDek } from '../../src/protocol/vault.js';
 import { openEnvelope } from '../../src/protocol/envelope.js';
-import { connected, makeClient, networkText, PASSWORDS, sentPackets, startServer, waitFor } from '../helpers.js';
+import { connected, dataDirText, makeClient, networkText, PASSWORDS, sentPackets, startServer, waitFor } from '../helpers.js';
 
 // Runs the OPAQUE client against the server's own stored record: this is exactly the offline
 // guessing attack available to someone holding the database AND the OPAQUE server setup.
@@ -38,7 +38,9 @@ test('F1: captured normal login traffic + server database do not reveal the vaul
     const captured = sentPackets(alice).at(-1);
     await waitFor(() => env.server.store.queue.length === 1, { message: 'queued' });
 
-    const stolenDb = JSON.parse(readFileSync(env.server.dataFile, 'utf8'));
+    // The attacker copies the whole data directory (store.json plus per-user vault files).
+    const dbText = await dataDirText(env);
+    const stolenDb = readStoreFromDisk(env.dataDir).store;
     const bobRecord = stolenDb.users.bob;
     const traffic = networkText(bob) + networkText(bobAgain);
 
@@ -58,7 +60,6 @@ test('F1: captured normal login traffic + server database do not reveal the vaul
       ...vaultContents.prekeys.spk.map((k) => k.priv), ...vaultContents.prekeys.pqspk.map((k) => k.priv),
       ...Object.values(vaultContents.prekeys.opk),
     ];
-    const dbText = JSON.stringify(stolenDb);
     for (const secret of secrets) {
       assert.ok(!traffic.includes(secret), 'secret present in captured traffic');
       assert.ok(!dbText.includes(secret), 'secret present in server database');
@@ -191,7 +192,7 @@ test('one active device per account; a server rollback of the vault is detected 
     await connected(bob);
     const oldVault = structuredClone(env.server.store.users.alice.vault);
     await alice.sendText('bob', 'advance the vault');
-    await waitFor(() => env.server.store.users.alice.vault.version > oldVault.version + 1, { message: 'vault advanced' });
+    await waitFor(() => env.server.store.users.alice.vault.version > oldVault.version, { message: 'vault advanced' });
     await alice.idle();
 
     // A second login displaces the first device.

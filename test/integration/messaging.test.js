@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { connected, deliver, makeClient, networkText, nextEvent, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
+import { connected, dataDirText, deliver, makeClient, networkText, nextEvent, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
 
 test('two independent clients register, exchange messages in both directions, and log in again', async () => {
   const env = await startServer();
@@ -98,7 +97,7 @@ test('no plaintext, password, or export key appears in network payloads, server 
     await deliver(bob, alice, `${secret} reply`);
     await alice.idle();
     const wire = networkText(alice) + networkText(bob);
-    const storeText = readFileSync(env.server.dataFile, 'utf8');
+    const storeText = await dataDirText(env);
     const logs = env.logLines.join('\n');
     for (const haystack of [wire, storeText, logs]) {
       assert.ok(!haystack.includes('PLAINTEXT-CANARY'), 'plaintext leaked');

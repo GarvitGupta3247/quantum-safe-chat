@@ -38,6 +38,9 @@ export class ChatClient {
   #listeners = new Map();
   #stopped = true;
   #inflight = new Set();
+  #dirty = false; // in-memory vault has changes that may be saved lazily
+  #maintaining = null;
+  #maintainAgain = false;
 
   constructor({ baseUrl = '', fetch: fetchImpl, createWebSocket, wsUrl, storage = null } = {}) {
     this.baseUrl = baseUrl;
@@ -101,7 +104,7 @@ export class ChatClient {
     if (policyError) throw new Error(policyError);
     await opaque.ready;
     const { clientRegistrationState, registrationRequest } = opaque.client.startRegistration({ password });
-    const { registrationResponse } = await this.#request('/api/auth/register/start', {
+    const { registrationResponse, registrationId } = await this.#request('/api/auth/register/start', {
       method: 'POST', body: { username, registrationRequest, migrationToken: migration?.token },
     });
     const { registrationRecord, exportKey } = opaque.client.finishRegistration({
@@ -117,7 +120,7 @@ export class ChatClient {
     await this.#request('/api/auth/register/finish', {
       method: 'POST',
       body: {
-        username, registrationRecord, identity: upload.identity, migrationToken: migration?.token,
+        username, registrationRecord, registrationId, identity: upload.identity, migrationToken: migration?.token,
         prekeys: { spk: upload.spk, pqspk: upload.pqspk, opks: upload.opks, pqopks: upload.pqopks },
         vault: { wrappedDek, blob },
       },
@@ -235,6 +238,7 @@ export class ChatClient {
   }
 
   async logout() {
+    await this.#flushLazySave(); // before #stopped, which disables saving
     this.#stopped = true;
     clearTimeout(this.#reconnectTimer);
     const socket = this.#socket;
@@ -259,6 +263,7 @@ export class ChatClient {
     try {
       const { version } = await this.#request('/api/vault', { method: 'PUT', body: { expectedVersion: this.#version, blob } });
       this.#version = version;
+      this.#dirty = false;
       this.#storageSet(`qsc:vault-version:${this.username}`, version);
     } catch (error) {
       if (error.status === 409 || error.status === 401) {
@@ -268,6 +273,20 @@ export class ChatClient {
       }
       throw error;
     }
+  }
+
+  // Changes that are safe to lose (an outbox entry the relay already accepted is retransmitted on the
+  // next connection and de-duplicated by the relay) only mark the vault dirty: they are uploaded with
+  // the next save that is needed anyway, or at logout, instead of re-uploading the whole vault per
+  // acknowledgement. Ratchet changes always use #save() before anything is sent.
+  #markDirty() {
+    this.#dirty = true;
+  }
+
+  #flushLazySave() {
+    return this.#exclusive(async () => {
+      if (this.#dirty && this.#vault && !this.#stopped) await this.#save();
+    }).catch(() => {});
   }
 
   #storageGet(key) {
@@ -281,7 +300,24 @@ export class ChatClient {
     } catch { /* storage unavailable: rollback detection is best effort */ }
   }
 
-  async #maintainPrekeys() {
+  // Runs at login and whenever the relay reports that one-time prekeys are running low or the
+  // signed prekeys are due for rotation. A trigger that arrives during a run causes one more run,
+  // because the counts it reports may have dropped after the running check read them.
+  #maintainPrekeys() {
+    if (this.#maintaining) {
+      this.#maintainAgain = true;
+      return this.#maintaining;
+    }
+    this.#maintaining = (async () => {
+      do {
+        this.#maintainAgain = false;
+        await this.#maintainPrekeysOnce();
+      } while (this.#maintainAgain && this.#vault && !this.#stopped);
+    })().finally(() => { this.#maintaining = null; });
+    return this.#maintaining;
+  }
+
+  async #maintainPrekeysOnce() {
     const me = await this.#request('/api/me');
     const needOpk = me.prekeys.opks < 10 ? 20 : 0;
     const needPq = me.prekeys.pqopks < 5 ? 10 : 0;
@@ -527,6 +563,8 @@ export class ChatClient {
         this.#exclusive(async () => this.#markOutbox(frame.id, 'sent')).catch(() => {});
       } else if (frame.type === 'rejected') {
         this.#exclusive(async () => this.#markOutbox(frame.id, 'failed', frame.error)).catch(() => {});
+      } else if (frame.type === 'prekeys-low') {
+        if (this.#vault && !this.#stopped) this.#maintainPrekeys().catch((error) => this.#trace('Prekey maintenance failed', 'failure', error.message));
       } else if (frame.type === 'users-changed') {
         this.#emit('users', {});
       } else if (frame.type === 'error') {
@@ -562,7 +600,7 @@ export class ChatClient {
       }
     }
     this.#vault = { ...this.#vault, outbox, history };
-    await this.#save();
+    this.#markDirty();
     this.#emit(status === 'sent' ? 'sent' : 'send-failed', { peer, id, error });
   }
 

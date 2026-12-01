@@ -9,7 +9,10 @@ const server = await createServer({
   dataDir: resolve(process.env.DATA_DIR || join(projectRoot, 'data')),
   distDir: join(projectRoot, 'dist'),
 });
-const port = Number(process.env.PORT || 3000);
-await server.listen(port, '0.0.0.0');
-console.log(`QuantumSafe Chat API + WebSocket relay listening on port ${port}`);
+const port = Number(process.env.PORT || 3100);
+// Localhost only by default, so a local run is not reachable from the rest of the network.
+// Hosting platforms (render.yaml) set HOST=0.0.0.0.
+const host = process.env.HOST || '127.0.0.1';
+await server.listen(port, host);
+console.log(`QuantumSafe Chat API + WebSocket relay listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
 console.log('Research prototype: not independently audited. See SECURITY.md before handling real data.');

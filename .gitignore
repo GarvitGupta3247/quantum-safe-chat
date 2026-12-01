@@ -13,3 +13,10 @@ data/*
 !data/.gitkeep
 opaque-server-setup.txt
 store.v2-backup-*.json
+
+# Android build: outputs and the signing key (keep the key safe, never commit it).
+android/build/
+android/*.jks
+android/keystore-password.txt
+*.apk
+*.apk.idsig

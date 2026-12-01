@@ -1,10 +1,12 @@
 import express from 'express';
 import { createServer as createHttpServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import * as opaque from '@serenity-kit/opaque';
 import { WebSocketServer, WebSocket } from 'ws';
+import { fromBase64Url } from '../src/protocol/bytes.js';
 import { validatePacket } from '../src/protocol/envelope.js';
 import {
   validOneTimePrekey, validUsername, verifyIdentityBundle, verifySignedPrekey,
@@ -24,6 +26,18 @@ const MAX_OPKS = 100;
 const MAX_PQOPKS = 50;
 const MAX_VAULT_CT_CHARS = 8 * 1024 * 1024;
 const MAX_PACKET_BYTES = 64 * 1024;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_PER_DEVICE = 10;
+const LOGIN_PER_ACCOUNT_IP = 10;
+const LOGIN_PER_ACCOUNT_UNTRUSTED = 30;
+const MAX_DEVICES = 10;
+const DEVICE_TTL_S = 180 * 24 * 60 * 60;
+const REGISTRATION_TTL_MS = 5 * 60 * 1000;
+const OPAQUE_RECORD_BYTES = 192; // ristretto255 registration record (public key, masking key, envelope)
+const MAX_NEW_VAULT_CT_CHARS = 2 * 1024 * 1024; // a fresh vault is ~100 KB; migrations may carry history
+const PREKEY_LOW_OPKS = 10;
+const PREKEY_LOW_PQOPKS = 5;
+const SPK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -43,18 +57,30 @@ export const CONTENT_SECURITY_POLICY = [
 ].join('; ');
 
 function emptyStore() {
-  return { format: 3, users: Object.create(null), queue: [], legacyMessages: [] };
+  return { format: 4, users: Object.create(null), queue: [], legacyMessages: [], accepted: Object.create(null) };
 }
 
+// Format 4 keeps each encrypted vault blob in its own file (vaults/<user>.v<version>.json) so a
+// message or vault write no longer re-serialises every user's vault. In memory the layout is the
+// same as format 3: store.users[name].vault = { version, wrappedDek, blob }.
+const vaultFileName = (username, version) => `${username}.v${version}.json`;
+
 // Converts a v0.5 store (scrypt password hashes, PBKDF2 key bundles, server-side message history)
-// into the v3 layout. Legacy credentials are quarantined under `legacy` and used only for the
+// into the current layout. Legacy credentials are quarantined under `legacy` and used only for the
 // explicit one-time migration flow; a backup of the original file is written first.
 export function migrateStoreObject(parsed) {
   const store = emptyStore();
-  if (parsed?.format === 3) {
-    for (const [name, user] of Object.entries(parsed.users ?? {})) store.users[name] = user;
+  if (parsed?.format === 3 || parsed?.format === 4) {
+    for (const [name, user] of Object.entries(parsed.users ?? {})) {
+      // Usernames become file names below, so never trust them from disk.
+      if (validUsername(name) && user && typeof user === 'object') store.users[name] = user;
+    }
     store.queue = Array.isArray(parsed.queue) ? parsed.queue : [];
     store.legacyMessages = Array.isArray(parsed.legacyMessages) ? parsed.legacyMessages : [];
+    for (const [key, value] of Object.entries(parsed.accepted ?? {})) {
+      // Anything in the file is durable, so a write-in-progress marker is dropped.
+      if (typeof value?.digest === 'string' && Number.isSafeInteger(value.at)) store.accepted[key] = { digest: value.digest, at: value.at };
+    }
     return { store, migrated: false };
   }
   for (const [name, user] of Object.entries(parsed?.users ?? {})) {
@@ -77,45 +103,134 @@ export function migrateStoreObject(parsed) {
   return { store, migrated: true };
 }
 
+export function parseTrustProxy(value) {
+  if (value === undefined || value === '' || value === 'false' || value === '0') return 0;
+  const hops = Number(value);
+  if (!Number.isSafeInteger(hops) || hops < 0 || hops > 10) throw new Error('TRUST_PROXY must be the number of trusted proxy hops (0-10).');
+  return hops;
+}
+
+// Loads store.json plus the vault files it references into the in-memory layout. Exported so tests
+// can model an attacker who copies the whole data directory.
+export function readStoreFromDisk(dataDir) {
+  const dataFile = join(dataDir, 'store.json');
+  if (!existsSync(dataFile)) return { store: emptyStore(), migrated: false, existed: false };
+  let parsed;
+  try { parsed = JSON.parse(readFileSync(dataFile, 'utf8')); } catch {
+    throw new Error(`Could not read ${dataFile}. Back up or remove the invalid file before restarting.`);
+  }
+  const result = migrateStoreObject(parsed);
+  for (const [name, user] of Object.entries(result.store.users)) {
+    if (!user.vault || user.vault.blob) continue; // no vault yet, or format 3 (blob inline)
+    const file = join(dataDir, 'vaults', vaultFileName(name, user.vault.version));
+    try {
+      user.vault = { ...user.vault, blob: JSON.parse(readFileSync(file, 'utf8')).blob };
+    } catch {
+      throw new Error(`Vault file ${file} is missing or unreadable.`);
+    }
+  }
+  return { ...result, existed: true };
+}
+
 export async function createServer({
   dataDir = resolve(process.env.DATA_DIR || 'data'),
   opaqueServerSetup = process.env.OPAQUE_SERVER_SETUP,
   allowedOrigins = [
-    ...(process.env.ALLOWED_ORIGINS || 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:3000,http://localhost:3000').split(','),
+    ...(process.env.ALLOWED_ORIGINS || 'http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:3100,http://localhost:3100').split(','),
     // Render sets this to the service's public https:// URL automatically.
     ...(process.env.RENDER_EXTERNAL_URL ? [process.env.RENDER_EXTERNAL_URL] : []),
   ],
   legacyMigration = process.env.QSC_LEGACY_MIGRATION !== '0',
   production = process.env.NODE_ENV === 'production',
+  // Number of reverse proxies in front of the server. 0 (the default) ignores X-Forwarded-For, which
+  // a client could otherwise forge to dodge per-IP limits. Set it only when a proxy is guaranteed.
+  trustProxy = parseTrustProxy(process.env.TRUST_PROXY),
+  sessionTtlMs = SESSION_TTL_MS,
   distDir = null,
   log = console,
 } = {}) {
   await opaque.ready;
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const vaultDir = join(dataDir, 'vaults');
+  mkdirSync(vaultDir, { recursive: true, mode: 0o700 });
   const dataFile = join(dataDir, 'store.json');
 
   // ----- Persistence -------------------------------------------------------------------------
-  let store = emptyStore();
-  if (existsSync(dataFile)) {
-    let parsed;
-    try { parsed = JSON.parse(readFileSync(dataFile, 'utf8')); } catch {
-      throw new Error(`Could not read ${dataFile}. Back up or remove the invalid file before restarting.`);
-    }
-    const result = migrateStoreObject(parsed);
-    store = result.store;
-    if (result.migrated) {
-      const backup = join(dataDir, `store.v2-backup-${Date.now()}.json`);
-      copyFileSync(dataFile, backup);
-      try { chmodSync(backup, 0o600); } catch { /* best effort on Windows */ }
-      log.log(`Migrated legacy store format; original saved as ${backup}`);
+  const loaded = readStoreFromDisk(dataDir);
+  let store = loaded.store;
+  if (loaded.migrated) {
+    const backup = join(dataDir, `store.v2-backup-${Date.now()}.json`);
+    copyFileSync(dataFile, backup);
+    try { chmodSync(backup, 0o600); } catch { /* best effort on Windows */ }
+    log.log(`Migrated legacy store format; original saved as ${backup}`);
+  }
+
+  // Asynchronous, coalesced writes. Every caller awaits a flush that started after its mutation, so
+  // a response is only sent once the change is on disk, but bursts of changes share one write.
+  // Commit order: new vault blob files first, then store.json (the commit point, which names the
+  // vault version), then obsolete blob files are deleted. A crash at any step leaves a consistent
+  // store; at worst an orphaned blob file.
+  const writtenVaults = new Map(); // username -> vault version whose blob file is committed
+  if (loaded.existed && !loaded.migrated) {
+    for (const [name, user] of Object.entries(store.users)) {
+      if (user.vault && existsSync(join(vaultDir, vaultFileName(name, user.vault.version)))) writtenVaults.set(name, user.vault.version);
     }
   }
-  function saveStore() {
-    const tempFile = `${dataFile}.tmp`;
-    writeFileSync(tempFile, JSON.stringify(store), { mode: 0o600 });
-    renameSync(tempFile, dataFile);
+  let flushing = null;
+  let dirty = false;
+  let waiters = [];
+
+  async function atomicWrite(file, text) {
+    const temp = `${file}.tmp`;
+    await writeFile(temp, text, { mode: 0o600 });
+    await rename(temp, file);
   }
-  saveStore();
+
+  async function writeOnce() {
+    // Snapshot everything synchronously, so store.json only names vault versions whose blobs are
+    // written below even if requests change the store while this write is in progress.
+    const pending = [];
+    const users = {};
+    for (const [name, user] of Object.entries(store.users)) {
+      if (!user.vault) { users[name] = user; continue; }
+      users[name] = { ...user, vault: { version: user.vault.version, wrappedDek: user.vault.wrappedDek } };
+      if (writtenVaults.get(name) !== user.vault.version) pending.push([name, user.vault.version, user.vault.blob]);
+    }
+    const storeText = JSON.stringify({ ...store, format: 4, users });
+    for (const [name, version, blob] of pending) {
+      await atomicWrite(join(vaultDir, vaultFileName(name, version)), JSON.stringify({ blob }));
+    }
+    await atomicWrite(dataFile, storeText);
+    for (const [name, version] of pending) {
+      const previous = writtenVaults.get(name);
+      writtenVaults.set(name, version);
+      if (previous !== undefined && previous !== version) await unlink(join(vaultDir, vaultFileName(name, previous))).catch(() => {});
+    }
+  }
+
+  async function flushLoop() {
+    while (dirty) {
+      dirty = false;
+      const batch = waiters;
+      waiters = [];
+      try {
+        await writeOnce();
+        for (const waiter of batch) waiter.resolve();
+      } catch (error) {
+        for (const waiter of batch) waiter.reject(error);
+      }
+    }
+    flushing = null;
+  }
+
+  function persist() {
+    return new Promise((resolvePersist, rejectPersist) => {
+      waiters.push({ resolve: resolvePersist, reject: rejectPersist });
+      dirty = true;
+      flushing ??= flushLoop();
+    });
+  }
+  await persist();
 
   // The OPAQUE server setup holds the OPRF seed and server AKE key. Anyone holding it AND the store
   // can mount an offline guessing attack (Argon2id per guess), so keep it outside the data volume
@@ -135,8 +250,8 @@ export async function createServer({
   const sessions = new Map();
   const loginStates = new Map();
   const migrationTokens = new Map();
+  const pendingRegistrations = new Map();
   const socketsByUser = new Map();
-  const recentAccepted = new Map();
   const counters = new Map();
   const origins = new Set(allowedOrigins.map((origin) => origin.trim()).filter(Boolean));
 
@@ -180,7 +295,46 @@ export async function createServer({
 
   function cookie(res, token, maxAgeSeconds) {
     const secure = production ? '; Secure' : '';
-    res.setHeader('Set-Cookie', `qsc_session=${encodeURIComponent(token)}; Max-Age=${maxAgeSeconds}; Path=/; HttpOnly; SameSite=Strict${secure}`);
+    res.append('Set-Cookie', `qsc_session=${encodeURIComponent(token)}; Max-Age=${maxAgeSeconds}; Path=/; HttpOnly; SameSite=Strict${secure}`);
+  }
+
+  // ----- Login throttling without account lockout ----------------------------------------------
+  // With OPAQUE a wrong password is detected by the client, so the server can only count login
+  // *starts*. Counting them per account alone let anyone lock a user out. Instead, a browser that
+  // has logged in to an account gets a random device cookie (stored server-side as a hash) and is
+  // throttled in its own bucket, which an attacker without that cookie cannot exhaust. Unknown
+  // browsers are throttled per (account, IP) and, across all IPs, per account.
+  const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+
+  function trustedDevice(req, username) {
+    const token = parseCookies(req.headers.cookie).qsc_device;
+    if (typeof token !== 'string' || !token) return null;
+    const hash = hashToken(token);
+    return store.users[username]?.devices?.includes(hash) ? hash : null;
+  }
+
+  function loginThrottled(req, username) {
+    const ip = clientIp(req);
+    if (rateLimited('login-ip', ip, 60, LOGIN_WINDOW_MS)) return true;
+    const device = trustedDevice(req, username);
+    if (device) return rateLimited('login-device', `${username}:${device}`, LOGIN_PER_DEVICE, LOGIN_WINDOW_MS);
+    return rateLimited('login-user-ip', `${username}:${ip}`, LOGIN_PER_ACCOUNT_IP, LOGIN_WINDOW_MS)
+      || rateLimited('login-user', username, LOGIN_PER_ACCOUNT_UNTRUSTED, LOGIN_WINDOW_MS);
+  }
+
+  function loginSucceeded(req, res, username) {
+    const user = store.users[username];
+    const device = trustedDevice(req, username);
+    if (device) {
+      resetLimit('login-device', `${username}:${device}`);
+      return false;
+    }
+    resetLimit('login-user-ip', `${username}:${clientIp(req)}`);
+    const token = randomBytes(32).toString('base64url');
+    user.devices = [...(user.devices ?? []), hashToken(token)].slice(-MAX_DEVICES);
+    const secure = production ? '; Secure' : '';
+    res.append('Set-Cookie', `qsc_device=${token}; Max-Age=${DEVICE_TTL_S}; Path=/api/auth; HttpOnly; SameSite=Strict${secure}`);
+    return true; // caller persists the new device hash
   }
 
   function closeSockets(username, predicate = () => true, code = 4001, reason = 'Signed in elsewhere') {
@@ -198,12 +352,12 @@ export async function createServer({
     }
     closeSockets(username);
     const token = randomBytes(32).toString('base64url');
-    sessions.set(token, { username, expiresAt: now + SESSION_TTL_MS, authAt: now });
-    cookie(res, token, SESSION_TTL_MS / 1000);
+    sessions.set(token, { username, expiresAt: now + sessionTtlMs, authAt: now });
+    cookie(res, token, Math.ceil(sessionTtlMs / 1000));
   }
 
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', trustProxy);
   app.disable('x-powered-by');
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -278,12 +432,29 @@ export async function createServer({
     user.prekeys.pqopks = user.prekeys.pqopks.slice(-MAX_PQOPKS);
   }
 
-  function persistOr500(res, rollback) {
-    try { saveStore(); return true; } catch {
+  async function persistOr500(res, rollback) {
+    try { await persist(); return true; } catch {
       rollback?.();
       res.status(500).json({ error: 'Could not save data.' });
       return false;
     }
+  }
+
+  // Background writes whose failure is retried by the next write (queue acks, prekey consumption).
+  function persistLater() {
+    persist().catch((error) => log.error(`Could not save data: ${error?.code ?? 'error'}`));
+  }
+
+  function validOpaqueRecord(record) {
+    if (!str(record, 512, B64URL)) return false;
+    try { return fromBase64Url(record).length === OPAQUE_RECORD_BYTES; } catch { return false; }
+  }
+
+  function prekeysNeedAttention(user) {
+    const p = user?.prekeys;
+    if (!p) return false;
+    return p.opks.length < PREKEY_LOW_OPKS || p.pqopks.length < PREKEY_LOW_PQOPKS
+      || !p.spk?.createdAt || Date.now() - p.spk.createdAt > SPK_MAX_AGE_MS;
   }
 
   function consumeMigrationToken(token, username, { consume }) {
@@ -306,19 +477,26 @@ export async function createServer({
     if (existing && !(existing.legacy && consumeMigrationToken(migrationToken, username, { consume: false }))) {
       return res.status(409).json({ error: 'That username is already registered.' });
     }
+    let registrationResponse;
     try {
-      const { registrationResponse } = opaque.server.createRegistrationResponse({ serverSetup, userIdentifier: username, registrationRequest });
-      res.json({ registrationResponse });
+      ({ registrationResponse } = opaque.server.createRegistrationResponse({ serverSetup, userIdentifier: username, registrationRequest }));
     } catch {
-      res.status(400).json({ error: 'Invalid registration request.' });
+      return res.status(400).json({ error: 'Invalid registration request.' });
     }
+    // register/finish is only accepted with this single-use ticket, so the per-IP limit above
+    // bounds account creation (previously finish could be called directly, without any limit).
+    const now = Date.now();
+    for (const [id, entry] of pendingRegistrations) if (entry.expiresAt <= now) pendingRegistrations.delete(id);
+    if (pendingRegistrations.size > 10_000) return res.status(503).json({ error: 'Server busy.' });
+    const registrationId = randomBytes(24).toString('base64url');
+    pendingRegistrations.set(registrationId, { username, expiresAt: now + REGISTRATION_TTL_MS });
+    res.json({ registrationResponse, registrationId });
   });
 
-  app.post('/api/auth/register/finish', largeJson, (req, res) => {
+  app.post('/api/auth/register/finish', largeJson, async (req, res) => {
     const username = normalUser(req.body?.username);
-    const { registrationRecord, identity, prekeys, vault, migrationToken } = req.body ?? {};
+    const { registrationRecord, registrationId, identity, prekeys, vault, migrationToken } = req.body ?? {};
     if (!validUsername(username)) return res.status(400).json({ error: 'Invalid username.' });
-    if (!str(registrationRecord, 512, B64URL)) return res.status(400).json({ error: 'Invalid registration record.' });
     let identityFp;
     try { identityFp = verifyIdentityBundle(identity, username); } catch {
       return res.status(400).json({ error: 'Invalid identity bundle.' });
@@ -326,9 +504,16 @@ export async function createServer({
     const prekeyError = validatePrekeyUpload(prekeys, identity, { requireSigned: true });
     if (prekeyError) return res.status(400).json({ error: prekeyError });
     if (!vault || !validWrappedDek(vault.wrappedDek) || !validVaultBlob(vault.blob)) return res.status(400).json({ error: 'Invalid encrypted vault.' });
+    if (!validOpaqueRecord(registrationRecord)) return res.status(400).json({ error: 'Invalid registration record.' });
+    const ticket = typeof registrationId === 'string' ? pendingRegistrations.get(registrationId) : null;
+    if (!ticket || ticket.username !== username || ticket.expiresAt <= Date.now()) {
+      return res.status(400).json({ error: 'Registration expired or was not started. Please try again.' });
+    }
+    pendingRegistrations.delete(registrationId);
 
     const existing = store.users[username];
     const migrating = Boolean(existing?.legacy);
+    if (!migrating && vault.blob.ct.length > MAX_NEW_VAULT_CT_CHARS) return res.status(413).json({ error: 'Encrypted vault is too large.' });
     if (existing && !(migrating && consumeMigrationToken(migrationToken, username, { consume: true }))) {
       return res.status(409).json({ error: 'That username is already registered.' });
     }
@@ -353,7 +538,8 @@ export async function createServer({
         })
         .filter((message) => Object.keys(message.envelopes).some((owner) => store.users[owner]?.legacy));
     }
-    if (!persistOr500(res, () => {
+    loginSucceeded(req, res, username); // this browser becomes a trusted device for the account
+    if (!await persistOr500(res, () => {
       if (existing) store.users[username] = existing; else delete store.users[username];
       store.legacyMessages = previousLegacyMessages;
     })) return;
@@ -365,8 +551,8 @@ export async function createServer({
   app.post('/api/auth/login/start', smallJson, (req, res) => {
     const username = normalUser(req.body?.username);
     const { startLoginRequest } = req.body ?? {};
-    // Online-guessing throttles: per client address and per account.
-    if (rateLimited('login-ip', clientIp(req), 60, 15 * 60 * 1000) || rateLimited('login-user', username, 10, 15 * 60 * 1000)) {
+    // Online-guessing throttles (see loginThrottled): per IP, per trusted device, per account.
+    if (loginThrottled(req, username)) {
       res.setHeader('Retry-After', '900');
       return res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes.' });
     }
@@ -387,7 +573,7 @@ export async function createServer({
     }
   });
 
-  app.post('/api/auth/login/finish', smallJson, (req, res) => {
+  app.post('/api/auth/login/finish', smallJson, async (req, res) => {
     const { loginId, finishLoginRequest } = req.body ?? {};
     const state = typeof loginId === 'string' ? loginStates.get(loginId) : null;
     if (state) loginStates.delete(loginId);
@@ -399,7 +585,7 @@ export async function createServer({
     } catch {
       return res.status(401).json({ error: 'Incorrect username or password.' });
     }
-    resetLimit('login-user', state.username);
+    if (loginSucceeded(req, res, state.username) && !await persistOr500(res)) return;
     startSession(state.username, res);
     const user = store.users[state.username];
     res.json({ username: state.username, identityFp: user.identityFp, vault: user.vault });
@@ -426,15 +612,15 @@ export async function createServer({
     }
   });
 
-  app.post('/api/auth/password/finish', largeJson, requireUser, requireFreshAuth, (req, res) => {
+  app.post('/api/auth/password/finish', largeJson, requireUser, requireFreshAuth, async (req, res) => {
     const { registrationRecord, wrappedDek, blob, expectedVersion } = req.body ?? {};
     const user = store.users[req.username];
-    if (!str(registrationRecord, 512, B64URL) || !validWrappedDek(wrappedDek) || !validVaultBlob(blob)) return res.status(400).json({ error: 'Invalid password change.' });
+    if (!validOpaqueRecord(registrationRecord) || !validWrappedDek(wrappedDek) || !validVaultBlob(blob)) return res.status(400).json({ error: 'Invalid password change.' });
     if (expectedVersion !== user.vault.version) return res.status(409).json({ error: 'Vault changed; reload before changing the password.', version: user.vault.version });
     const previous = { record: user.opaqueRecord, vault: user.vault };
     user.opaqueRecord = registrationRecord;
     user.vault = { version: expectedVersion + 1, wrappedDek, blob };
-    if (!persistOr500(res, () => { user.opaqueRecord = previous.record; user.vault = previous.vault; })) return;
+    if (!await persistOr500(res, () => { user.opaqueRecord = previous.record; user.vault = previous.vault; })) return;
     startSession(req.username, res); // revokes every other session for this account
     res.json({ ok: true, vaultVersion: user.vault.version });
   });
@@ -462,7 +648,7 @@ export async function createServer({
     res.json(store.users[req.username].vault);
   });
 
-  app.put('/api/vault', largeJson, requireUser, (req, res) => {
+  app.put('/api/vault', largeJson, requireUser, async (req, res) => {
     const { expectedVersion, blob } = req.body ?? {};
     const user = store.users[req.username];
     if (!Number.isSafeInteger(expectedVersion) || !validVaultBlob(blob)) return res.status(400).json({ error: 'Invalid vault update.' });
@@ -470,17 +656,17 @@ export async function createServer({
     if (expectedVersion !== user.vault.version) return res.status(409).json({ error: 'Vault version conflict.', version: user.vault.version });
     const previous = user.vault;
     user.vault = { ...previous, version: expectedVersion + 1, blob };
-    if (!persistOr500(res, () => { user.vault = previous; })) return;
+    if (!await persistOr500(res, () => { user.vault = previous; })) return;
     res.json({ version: user.vault.version });
   });
 
-  app.post('/api/prekeys', largeJson, requireUser, (req, res) => {
+  app.post('/api/prekeys', largeJson, requireUser, async (req, res) => {
     const user = store.users[req.username];
     const error = validatePrekeyUpload(req.body, user.identity, { requireSigned: false });
     if (error) return res.status(400).json({ error });
     const previous = structuredClone(user.prekeys);
     applyPrekeys(user, req.body);
-    if (!persistOr500(res, () => { user.prekeys = previous; })) return;
+    if (!await persistOr500(res, () => { user.prekeys = previous; })) return;
     res.json({ opks: user.prekeys.opks.length, pqopks: user.prekeys.pqopks.length });
   });
 
@@ -510,7 +696,10 @@ export async function createServer({
     if (rateLimited('prekey-fetch', `${req.username}:${name}`, 20, 60 * 60 * 1000)) return res.status(429).json({ error: 'Too many session starts with this contact.' });
     const opk = user.prekeys.opks.shift() ?? null;
     const pqopk = user.prekeys.pqopks.shift() ?? null;
-    try { saveStore(); } catch { /* the keys stay consumed in memory; a reused key is still safe-by-design */ }
+    persistLater(); // the keys stay consumed in memory; a reused key is still safe-by-design
+    // Ask the owner's open sessions to replenish now instead of waiting for their next login, so
+    // draining one-time prekeys does not leave a long-lived session on the last-resort prekey.
+    if (prekeysNeedAttention(user)) for (const socket of socketsByUser.get(name) ?? []) safeSend(socket, { type: 'prekeys-low' });
     res.json({ identity: user.identity, spk: user.prekeys.spk, pq: pqopk ?? user.prekeys.pqspk, opk });
   });
 
@@ -519,11 +708,10 @@ export async function createServer({
   // OPAQUE. Disable with QSC_LEGACY_MIGRATION=0 once the migration window closes.
   app.post('/api/legacy/start', smallJson, (req, res) => {
     if (!legacyMigration) return res.status(404).json({ error: 'Legacy migration is disabled on this server.' });
-    if (rateLimited('login-ip', clientIp(req), 60, 15 * 60 * 1000)) return res.status(429).json({ error: 'Too many attempts.' });
     const username = normalUser(req.body?.username);
     const { password } = req.body ?? {};
     const legacy = store.users[username]?.legacy;
-    if (rateLimited('login-user', username, 10, 15 * 60 * 1000)) return res.status(429).json({ error: 'Too many attempts.' });
+    if (loginThrottled(req, username)) return res.status(429).json({ error: 'Too many attempts.' });
     let ok = false;
     if (legacy && typeof password === 'string' && password.length <= 200) {
       try {
@@ -533,7 +721,7 @@ export async function createServer({
       } catch { ok = false; }
     }
     if (!ok) return res.status(401).json({ error: 'Legacy username or password is incorrect, or the account was already upgraded.' });
-    resetLimit('login-user', username);
+    resetLimit('login-user-ip', `${username}:${clientIp(req)}`);
     const migrationToken = randomBytes(32).toString('base64url');
     migrationTokens.set(migrationToken, { username, expiresAt: Date.now() + MIGRATION_TOKEN_TTL_MS });
     const messages = store.legacyMessages
@@ -556,13 +744,32 @@ export async function createServer({
     const items = store.queue.filter((item) => item.to === username).map(({ qid, packet }) => ({ qid, packet }));
     if (items.length) safeSend(socket, { type: 'deliver', items });
   }
+  // A socket outlives its HTTP request, so its session must be re-checked, including expiry.
+  function sessionAlive(token) {
+    const session = sessions.get(token);
+    if (session && session.expiresAt > Date.now()) return true;
+    sessions.delete(token);
+    return false;
+  }
   function purgeQueue() {
-    const cutoff = Date.now() - QUEUE_TTL_MS;
+    const now = Date.now();
+    const cutoff = now - QUEUE_TTL_MS;
     const before = store.queue.length;
     store.queue = store.queue.filter((item) => item.at > cutoff && store.users[item.to]);
-    if (store.queue.length !== before) { try { saveStore(); } catch { /* retry next run */ } }
-    const now = Date.now();
-    for (const [key, value] of recentAccepted) if (value.at < now - 24 * 60 * 60 * 1000) recentAccepted.delete(key);
+    let changed = store.queue.length !== before;
+    // Relay de-duplication is persisted for as long as a packet could still be queued, so a client
+    // retransmitting its outbox after a server restart is answered "accepted" instead of the packet
+    // being queued twice (which receivers would flag as a replay).
+    for (const [key, value] of Object.entries(store.accepted)) {
+      if (value.at < cutoff) { delete store.accepted[key]; changed = true; }
+    }
+    if (changed) persistLater();
+    for (const [username, set] of socketsByUser) {
+      for (const socket of set) {
+        if (!sessionAlive(socket.sessionToken)) socket.close(4002, 'Session ended');
+        else if (prekeysNeedAttention(store.users[username])) safeSend(socket, { type: 'prekeys-low' });
+      }
+    }
   }
   purgeQueue();
   const purgeTimer = setInterval(purgeQueue, 60 * 60 * 1000);
@@ -591,9 +798,14 @@ export async function createServer({
     safeSend(socket, { type: 'ready', username });
     broadcastUsersChanged();
     deliverQueued(username, socket);
+    if (prekeysNeedAttention(store.users[username])) safeSend(socket, { type: 'prekeys-low' });
 
     socket.on('message', (raw) => {
-      if (!sessions.has(socket.sessionToken)) return socket.close(4002, 'Session ended');
+      handleFrame(raw).catch((error) => log.error(`Relay error: ${error?.code ?? 'error'}`));
+    });
+
+    async function handleFrame(raw) {
+      if (!sessionAlive(socket.sessionToken)) return socket.close(4002, 'Session ended');
       if (raw.length > MAX_PACKET_BYTES * 2) return safeSend(socket, { type: 'error', error: 'Packet too large.' });
       let message;
       try { message = JSON.parse(raw.toString()); } catch {
@@ -604,7 +816,7 @@ export async function createServer({
         const remove = new Set(qids);
         const before = store.queue.length;
         store.queue = store.queue.filter((item) => !(item.to === username && remove.has(item.qid)));
-        if (store.queue.length !== before) { try { saveStore(); } catch { /* entries are redelivered later */ } }
+        if (store.queue.length !== before) persistLater(); // if lost, entries are redelivered later
         return;
       }
       if (message?.type === 'sync') return deliverQueued(username, socket);
@@ -623,20 +835,31 @@ export async function createServer({
       if (!recipient?.identity) return reject('Unknown recipient.');
       const digest = createHash('sha256').update(serialized).digest('hex');
       const dedupeKey = `${username}:${messageId}`;
-      const prior = recentAccepted.get(dedupeKey);
-      if (prior) return prior.digest === digest ? safeSend(socket, { type: 'accepted', id: messageId }) : reject('Message ID already used.');
+      const prior = store.accepted[dedupeKey];
+      if (prior) {
+        if (prior.digest !== digest) return reject('Message ID already used.');
+        // Identical retransmission: answer once it is durable (a pending write answers by itself).
+        return prior.pending ? undefined : safeSend(socket, { type: 'accepted', id: messageId });
+      }
       if (store.queue.filter((item) => item.to === packet.h.to).length >= MAX_QUEUE_PER_RECIPIENT) return reject('Recipient queue is full.');
 
       const item = { qid: randomUUID(), to: packet.h.to, packet, at: Date.now() };
       store.queue.push(item);
-      try { saveStore(); } catch {
+      const record = { digest, at: Date.now(), pending: true };
+      store.accepted[dedupeKey] = record;
+      try {
+        await persist();
+      } catch {
         store.queue = store.queue.filter((entry) => entry.qid !== item.qid);
+        delete store.accepted[dedupeKey];
         return reject('Could not persist the message.');
       }
-      recentAccepted.set(dedupeKey, { digest, at: Date.now() });
+      delete record.pending;
       safeSend(socket, { type: 'accepted', id: messageId });
-      for (const peer of socketsByUser.get(packet.h.to) ?? []) safeSend(peer, { type: 'deliver', items: [{ qid: item.qid, packet }] });
-    });
+      for (const peer of socketsByUser.get(packet.h.to) ?? []) {
+        if (sessionAlive(peer.sessionToken)) safeSend(peer, { type: 'deliver', items: [{ qid: item.qid, packet }] });
+      }
+    }
 
     socket.on('close', () => {
       const set = socketsByUser.get(username);
@@ -677,6 +900,9 @@ export async function createServer({
       for (const set of socketsByUser.values()) for (const socket of set) socket.terminate();
       wss.close();
       await new Promise((resolveClose) => httpServer.close(resolveClose));
+      await flushing; // let an in-progress write finish before the data directory goes away
     },
+    // Waits for pending writes (tests read the data directory as an attacker would).
+    async flush() { await persist(); },
   };
 }

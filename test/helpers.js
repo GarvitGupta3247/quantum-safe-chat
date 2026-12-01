@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket as NodeWebSocket } from 'ws';
@@ -47,14 +47,20 @@ class MemoryStorage {
 // A ChatClient wired for Node: cookie jar, `ws` sockets carrying the cookie, and a recorder of every
 // byte the client sends or receives, so tests can assert on actual network payloads.
 export function makeClient(base, { storage = new MemoryStorage() } = {}) {
-  const jar = { cookie: null };
+  // Cookie jar keyed by name (session and device cookies). `jar.cookie` is the Cookie header value.
+  const jar = { cookie: null, values: new Map() };
   const network = [];
   const fetchImpl = async (url, init = {}) => {
     const headers = { ...(init.headers ?? {}) };
     if (jar.cookie) headers.cookie = jar.cookie;
     const response = await fetch(url, { ...init, headers });
-    const setCookie = response.headers.get('set-cookie');
-    if (setCookie) jar.cookie = setCookie.split(';')[0];
+    for (const line of response.headers.getSetCookie()) {
+      const [pair] = line.split(';');
+      const separator = pair.indexOf('=');
+      const name = pair.slice(0, separator);
+      if (/Max-Age=0\b/i.test(line)) jar.values.delete(name); else jar.values.set(name, pair.slice(separator + 1));
+    }
+    jar.cookie = jar.values.size ? [...jar.values].map(([name, value]) => `${name}=${value}`).join('; ') : null;
     const text = await response.text();
     network.push({ direction: 'http', method: init.method ?? 'GET', url, request: init.body ?? '', response: text, status: response.status });
     return new Response(text, { status: response.status, headers: response.headers });
@@ -127,6 +133,14 @@ export async function deliver(from, to, text) {
   const event = await received;
   await to.idle();
   return event;
+}
+
+// Every byte the server has written to its data directory (store.json, vault files, secrets),
+// as an attacker who copies the volume would see it.
+export async function dataDirText(env) {
+  await env.server.flush();
+  const files = readdirSync(env.dataDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  return files.map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n');
 }
 
 export function queueFor(server, username) {

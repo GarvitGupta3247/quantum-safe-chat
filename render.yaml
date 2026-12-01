@@ -15,3 +15,8 @@ services:
         value: production
       - key: NODE_VERSION
         value: "22"
+      # Render terminates TLS in one proxy in front of the service; per-IP limits use its X-Forwarded-For.
+      - key: HOST
+        value: "0.0.0.0"
+      - key: TRUST_PROXY
+        value: "1"

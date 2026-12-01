@@ -29,7 +29,15 @@ designed and tested to provide, and — just as importantly — what it does not
   bound into the AEAD associated data. Code: `src/protocol/vault.js`.
 * **Password policy** (client-side only — the server never sees the password): ≥12 characters,
   ≤256, not on a small common-password list, must not contain the username, ≥5 distinct characters.
-* **Online guessing**: 10 login starts per account and 60 per IP per 15 minutes (`429`).
+* **Online guessing without account lockout**: OPAQUE lets the *client* detect a wrong password, so
+  the server can only count login starts. Limits per 15 minutes (`429`): 60 per IP; for a browser
+  that has logged in to the account before (it holds a random `qsc_device` cookie, stored
+  server-side as a hash, ≤10 per account), 10 in its own bucket; for any other browser, 10 per
+  (account, IP) and 30 per account. An attacker can therefore exhaust only the budget of *new*
+  browsers for an account; the user's existing browsers keep working.
+* **Account creation**: `register/finish` requires a single-use ticket from `register/start`
+  (20 per IP per 15 minutes, 5-minute expiry), a well-formed 192-byte OPAQUE record, and a new
+  vault of at most 2 MB. Client IPs come from `X-Forwarded-For` only when `TRUST_PROXY` is set.
 * **Password change**: requires a fresh OPAQUE login (< 5 minutes), registers a new OPAQUE record,
   **rotates the DEK** and re-encrypts the vault, and revokes all other sessions.
 * **Forgotten password**: *no recovery.* Nobody — including the operator — can decrypt the vault
@@ -61,7 +69,9 @@ designed and tested to provide, and — just as importantly — what it does not
 Signal's PQXDH (revision 3) with X25519, SHA-256 and ML-KEM-768 (`src/protocol/pqxdh.js`):
 `SK = HKDF(0xFF·32 ‖ DH1 ‖ DH2 ‖ DH3 [‖ DH4] ‖ SS_mlkem)`. Prekeys: signed X25519 prekey,
 signed ML-KEM-768 last-resort prekey, 20 one-time X25519 prekeys and 10 signed one-time ML-KEM-768
-prekeys, replenished automatically; signed prekeys rotate weekly (3 retained).
+prekeys, replenished at login and whenever the relay reports that the owner's
+one-time prekeys are low or the signed prekeys are older than a week (also checked hourly for
+connected users); signed prekeys rotate weekly (3 retained).
 Documented deviations from the spec:
 1. Prekeys are signed with the hybrid identity signature instead of XEdDSA.
 2. The HKDF `info` additionally binds SHA-256 of the ML-KEM public key and ciphertext and the prekey
@@ -107,7 +117,7 @@ tolerated (up to 256 skipped keys per chain, 1,000 total).
 | Transport confidentiality of metadata, cookie, client code | TLS | **Deployment configuration** (§6.1) |
 
 ## 4. Verified by automated tests
-`npm test` (40 tests, Node) and `npm run test:browser` (9 steps, real Chrome). Highlights, each
+`npm test` (47 tests, Node) and `npm run test:browser` (9 steps, real Chrome). Highlights, each
 run against the real server and real `ChatClient` code paths:
 * The original F1 attack (database + captured login traffic → private key) fails; neither the
   password, the export key nor any private key appears in traffic or the database; offline
@@ -197,7 +207,12 @@ cookies, metadata, vault ciphertext in transit, and the integrity of the deliver
 * `ALLOWED_ORIGINS`: exact HTTPS origin(s).
 * `QSC_LEGACY_MIGRATION=0` once all v0.5 accounts have migrated (closes the only route that
   receives a password).
-* `DATA_DIR`: persistent volume. Sessions, rate-limit counters and login states are in memory.
+* `DATA_DIR`: persistent volume. `store.json` holds accounts, the queue and relay de-duplication
+  records; each encrypted vault is a separate file (`vaults/<user>.v<version>.json`). Writes are
+  asynchronous and coalesced, and a response is sent only after its change is on disk. Sessions,
+  rate-limit counters and login states are in memory.
+* `TRUST_PROXY`: the number of reverse proxies in front of the server, so per-IP limits use the
+  real client address. Leave it at `0` when clients connect directly; otherwise they can forge it.
 
 ## 7. Metadata (audit F10)
 End-to-end encryption hides message *content*, not metadata. The server sees: account names and

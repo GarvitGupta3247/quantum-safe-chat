@@ -1,11 +1,7 @@
-import '@fontsource/dm-sans/400.css';
-import '@fontsource/dm-sans/500.css';
-import '@fontsource/dm-sans/600.css';
-import '@fontsource/dm-sans/700.css';
+import '@fontsource-variable/fraunces/full.css';
+import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource/dm-mono/400.css';
 import '@fontsource/dm-mono/500.css';
-import '@fontsource/manrope/700.css';
-import '@fontsource/manrope/800.css';
 import './style.css';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { ChatClient } from './protocol/client.js';
@@ -13,6 +9,9 @@ import { MAX_TEXT_LENGTH } from './protocol/envelope.js';
 import { checkPassword, PASSWORD_MIN_LENGTH } from './protocol/password.js';
 import { removeLegacyLocalKey, scanLegacyLocalKeys } from './protocol/legacy.js';
 import { runSelfTests } from './research/selftests.js';
+import { Globe } from './ui/globe.js';
+import { portalAlreadySeen, runPortal } from './ui/portal.js';
+import { ActivityWave, installSpotlight, scrambleIn } from './ui/effects.js';
 import { ALGORITHMS, buildResearchReport } from './research/report.js';
 
 const root = document.querySelector('#app');
@@ -38,6 +37,9 @@ const state = {
   securityTests: [],
   securityTestsRunning: false,
   sending: false,
+  search: '',
+  lastView: null,
+  mobilePane: 'list', // phones show the contact list or one conversation, never both squeezed
 };
 
 // ----- small helpers --------------------------------------------------------------------------
@@ -117,6 +119,99 @@ const REJECTION_TEXT = {
   stale_prekey: 'referenced prekeys that are no longer available',
 };
 
+// ----- shared visual pieces ---------------------------------------------------------------------
+
+const ICONS = {
+  user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.6-4 4.5-6 8-6s6.4 2 8 6"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
+  key: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="14" r="4"/><path d="M11 11l8-8M16 6l3 3M14 8l2 2"/></svg>',
+  shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>',
+  send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/></svg>',
+  logout: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/></svg>',
+  fingerprint: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0v2"/><path d="M9 20c1-2 1.5-4.5 1.5-8a1.5 1.5 0 0 1 3 0c0 3-.4 5.7-1.5 8"/><path d="M6 14c0 2-.4 3.5-1 5M18 15c0 1.5-.2 3-.6 4.3"/></svg>',
+};
+
+function brandMark() {
+  return '<span class="brand-mark" aria-hidden="true"><i class="ring"></i><i class="core">Q</i><i class="orbiter"></i></span>';
+}
+
+function hudCorners() {
+  return '<i class="hud-corner tl"></i><i class="hud-corner tr"></i><i class="hud-corner bl"></i><i class="hud-corner br"></i>';
+}
+
+function backdrop() {
+  return '<div class="scene-backdrop" aria-hidden="true"><div class="aurora a1"></div><div class="aurora a2"></div><div class="aurora a3"></div><div class="grid-floor"></div><div class="grain"></div></div>';
+}
+
+const PROTOCOL_TICKER = 'OPAQUE · RFC 9807 ✦ ARGON2ID 64 MIB ✦ ML-KEM-768 · FIPS 203 ✦ ML-DSA-65 · FIPS 204 ✦ X25519 ✦ ED25519 ✦ DOUBLE RATCHET ✦ AES-256-GCM ✦ ';
+
+// Persistent canvases: kept across re-renders and re-attached to their slots.
+let authGlobe = null;
+let chatGlobe = null;
+let chatGlobePeer = null;
+let activityWave = null;
+
+function getAuthGlobe() {
+  authGlobe ??= new Globe({
+    density: 2, startLon: 20, tilt: 0.38, scale: 0.9,
+    markers: [
+      { lat: 51.5, lon: -0.1, label: 'ML-KEM-768', color: '#3de0ff' },
+      { lat: 40.7, lon: -74, label: 'X25519', color: '#e0398f', tone: 'magenta' },
+      { lat: 12.97, lon: 77.6, label: 'ML-DSA-65', color: '#f5a524', tone: 'amber' },
+      { lat: -33.9, lon: 151.2, label: 'Double Ratchet', color: '#3de0ff' },
+      { lat: 35.7, lon: 139.7, color: '#e0398f' },
+      { lat: -23.5, lon: -46.6, color: '#f5a524' },
+    ],
+    arcs: [
+      { from: [51.5, -0.1], to: [12.97, 77.6] },
+      { from: [40.7, -74], to: [51.5, -0.1] },
+      { from: [12.97, 77.6], to: [-33.9, 151.2] },
+      { from: [35.7, 139.7], to: [-23.5, -46.6], height: 0.35 },
+    ],
+  });
+  return authGlobe;
+}
+
+// Pseudo-coordinates from a username: an illustration of "you" and "them", never a real location.
+function namePoint(name) {
+  let h = 2166136261;
+  for (const char of name) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
+  return [((h >>> 8) % 110) - 50, ((h >>> 3) % 340) - 170];
+}
+
+function getChatGlobe() {
+  chatGlobe ??= new Globe({ density: 2.6, scale: 0.86, autoRotate: 0.0022, labels: true, className: 'mini' });
+  return chatGlobe;
+}
+
+function updateChatGlobe(peer) {
+  const globe = getChatGlobe();
+  if (chatGlobePeer === `${state.me}:${peer}`) return;
+  chatGlobePeer = `${state.me}:${peer}`;
+  const mine = namePoint(state.me ?? 'me');
+  const theirs = peer ? namePoint(peer) : null;
+  globe.setMarkers([
+    { lat: mine[0], lon: mine[1], label: 'you', color: '#3de0ff' },
+    ...(theirs ? [{ lat: theirs[0], lon: theirs[1], label: peer, color: '#e0398f', tone: 'magenta' }] : []),
+  ]);
+  globe.setArcs(theirs ? [{ from: mine, to: theirs, color: '#3de0ff', height: 0.3 }] : []);
+}
+
+function mountPersistent() {
+  const authSlot = root.querySelector('[data-slot="auth-globe"]');
+  if (authSlot) getAuthGlobe().mount(authSlot);
+  const chatSlot = root.querySelector('[data-slot="chat-globe"]');
+  if (chatSlot) getChatGlobe().mount(chatSlot);
+  const waveSlot = root.querySelector('[data-slot="wave"]');
+  if (waveSlot) {
+    activityWave ??= new ActivityWave();
+    activityWave.mount(waveSlot);
+  }
+  scrambleIn(root);
+}
+
 // ----- authentication -------------------------------------------------------------------------
 
 function legacyKeyBanner() {
@@ -125,57 +220,109 @@ function legacyKeyBanner() {
   return `<div class="error-banner" role="alert">This browser still holds an UNENCRYPTED private key from an old version (${plaintext.map((entry) => escapeHtml(entry.username)).join(', ')}). It is never used. <button class="small-button danger" data-action="delete-legacy-keys" type="button">Delete it</button></div>`;
 }
 
+const POLICY_CHECKS = [
+  ['length', `${PASSWORD_MIN_LENGTH}+ characters`, (pw) => pw.length >= PASSWORD_MIN_LENGTH],
+  ['distinct', '5+ different characters', (pw) => new Set(pw).size >= 5],
+  ['username', 'Does not contain the username', (pw, user) => !user || !pw.toLowerCase().includes(user)],
+  ['common', 'Not a common password', (pw, user) => pw.length < PASSWORD_MIN_LENGTH || checkPassword(pw, user) !== 'That password is too common.'],
+];
+
 function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') {
   root.innerHTML = `
-    <main class="auth-layout">
-      <section class="auth-card">
-        <div class="brand-mark">Q<span>+</span></div>
-        <p class="eyebrow">POST-QUANTUM MESSAGING RESEARCH PROTOTYPE</p>
-        <h1>QuantumSafe Chat</h1>
-        <p class="subhead">End-to-end encrypted messaging with PQXDH (X25519 + ML-KEM-768), the Double Ratchet, and Ed25519 + ML-DSA-65 identities.</p>
-        <div class="crypto-note"><span class="dot"></span> OPAQUE login: your password never leaves this browser</div>
-        <div class="auth-tabs">
-          <button class="tab" data-mode="login" type="button">Log in</button>
-          <button class="tab" data-mode="register" type="button">Create account</button>
-          <button class="tab" data-mode="legacy" type="button">Upgrade legacy account</button>
-        </div>
-        ${errorMessage ? `<div class="error-banner" role="alert">${escapeHtml(errorMessage)}</div>` : ''}
-        ${legacyKeyBanner()}
-        <form id="authForm">
-          <label for="username">Username</label>
-          <input id="username" name="username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_\\-]{3,24}" placeholder="e.g. alice_01" value="${escapeHtml(usernameValue)}" required />
-          <label for="password" id="passwordLabel">Password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required />
-          <div id="newPasswordField" hidden>
-            <label for="newPassword">New password (at least ${PASSWORD_MIN_LENGTH} characters, must differ from the old one)</label>
-            <input id="newPassword" name="newPassword" type="password" autocomplete="new-password" maxlength="256" />
+    <div class="auth-scene">
+      ${backdrop()}
+      <header class="auth-topbar">
+        <div class="brand">${brandMark()}<span class="wordmark">QuantumSafe<em>.</em></span></div>
+        <p class="topbar-tag mono"><span class="spectrum-dots"><i></i><i></i><i></i></span>POST-QUANTUM MESSAGING · RESEARCH PROTOTYPE</p>
+      </header>
+      <main class="auth-stage">
+        <section class="globe-stage" aria-label="Decorative globe">
+          <div class="orbit o1" aria-hidden="true"></div><div class="orbit o2" aria-hidden="true"></div>
+          <div class="globe-slot" data-slot="auth-globe"></div>
+          <p class="globe-hint mono">DRAG TO SPIN · ILLUSTRATION ONLY — NO LOCATION DATA IS COLLECTED</p>
+        </section>
+        <section class="auth-column">
+          <h1 class="auth-title"><span data-scramble>Authentication</span></h1>
+          <p class="auth-lede">End-to-end encrypted messaging with <strong>PQXDH</strong> (X25519 + ML-KEM-768), the <strong>Double Ratchet</strong>, and <strong>Ed25519 + ML-DSA-65</strong> identities.</p>
+          <div class="auth-card glass hud spotlight">
+            ${hudCorners()}
+            <div class="card-chrome"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span class="mono" id="authRoute">opaque://login</span><span class="chrome-lock mono">${ICONS.lock}E2E</span></div>
+            <div class="auth-tabs" role="tablist">
+              <button class="tab" data-mode="login" type="button" role="tab">Sign in</button>
+              <button class="tab" data-mode="register" type="button" role="tab">Create account</button>
+              <button class="tab" data-mode="legacy" type="button" role="tab">Upgrade legacy</button>
+              <span class="tab-glider" aria-hidden="true"></span>
+            </div>
+            ${errorMessage ? `<div class="error-banner" role="alert">${escapeHtml(errorMessage)}</div>` : ''}
+            ${legacyKeyBanner()}
+            <form id="authForm" data-mode="login" novalidate>
+              <label class="field" for="username"><span class="field-icon">${ICONS.user}</span><input id="username" name="username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_\\-]{3,24}" placeholder=" " value="${escapeHtml(usernameValue)}" required /><span class="field-label">Username</span></label>
+              <label class="field" for="password"><span class="field-icon">${ICONS.lock}</span><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" placeholder=" " required /><span class="field-label" id="passwordLabel">Password</span><button class="reveal" type="button" data-reveal="password" aria-label="Show password">${ICONS.eye}</button></label>
+              <label class="field mode-register" for="confirmPassword"><span class="field-icon">${ICONS.key}</span><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="256" placeholder=" " /><span class="field-label">Confirm password</span></label>
+              <label class="field mode-legacy" for="newPassword"><span class="field-icon">${ICONS.key}</span><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" maxlength="256" placeholder=" " /><span class="field-label">New password (must differ)</span></label>
+              <ul class="policy mode-register" id="policyList" aria-live="polite">${POLICY_CHECKS.map(([key, label]) => `<li data-check="${key}"><i></i>${label}</li>`).join('')}</ul>
+              <button id="authSubmit" class="primary-button portal-button" type="submit"><span class="btn-label">Sign in</span><span class="btn-arrow" aria-hidden="true">→</span></button>
+            </form>
+            <p class="auth-footnote" id="authFootnote"></p>
+            <div class="card-foot">${ICONS.shield}<span>Password processed locally by OPAQUE + Argon2id. Keys are decrypted only in this browser.</span></div>
           </div>
-          <button id="authSubmit" class="primary-button" type="submit">Log in <span>→</span></button>
-        </form>
-        <p class="auth-footnote" id="authFootnote"></p>
-      </section>
-      <p class="page-caption">RESEARCH PROTOTYPE · NOT INDEPENDENTLY AUDITED · DO NOT USE FOR SENSITIVE MESSAGES</p>
-    </main>`;
+        </section>
+      </main>
+      <footer class="auth-status mono">
+        <span class="status-item" id="relayStatus"><i class="pulse-dot"></i>Checking relay…</span>
+        <span class="status-item"><i class="pulse-dot good"></i>Password never leaves this browser</span>
+        <div class="ticker" aria-hidden="true"><div class="ticker-track"><span>${PROTOCOL_TICKER}</span><span>${PROTOCOL_TICKER}</span></div></div>
+      </footer>
+    </div>`;
+
+  mountPersistent();
+  fetch('/api/health', { credentials: 'same-origin' })
+    .then((response) => { if (!response.ok) throw new Error(); return response.json(); })
+    .then(() => { const el = root.querySelector('#relayStatus'); if (el) el.innerHTML = '<i class="pulse-dot good"></i>Relay reachable'; })
+    .catch(() => { const el = root.querySelector('#relayStatus'); if (el) el.innerHTML = '<i class="pulse-dot bad"></i>Relay unreachable'; });
 
   const form = root.querySelector('#authForm');
   const submit = root.querySelector('#authSubmit');
   const footnotes = {
-    login: 'Login uses OPAQUE: the server verifies you without ever receiving your password, and your keys are decrypted only in this browser. Only one device or tab can be signed in at a time.',
-    register: `Use a long passphrase (${PASSWORD_MIN_LENGTH}+ characters). There is NO password recovery: if you forget it, your keys and history cannot be recovered by anyone, including the server operator.`,
-    legacy: 'For accounts created before v0.6. This is the only time your old password is sent to the server (as the old version always did). You must choose a new password; your account gets new identity keys and old messages are imported but marked as unauthenticated.',
+    login: 'The server verifies you without ever receiving your password, and your keys are decrypted only in this browser. One device or tab at a time.',
+    register: `Use a long passphrase. There is NO password recovery: if you forget it, nobody — including the operator — can recover your keys or history.`,
+    legacy: 'For accounts created before v0.6. This is the only time your old password is sent to the server (as the old version always did). You will get new identity keys; old messages are imported but marked unauthenticated.',
+  };
+  const labels = { login: 'Sign in', register: 'Create account', legacy: 'Upgrade account' };
+  const routes = { login: 'opaque://login', register: 'opaque://register', legacy: 'legacy://upgrade' };
+  const updatePolicy = () => {
+    const user = form.username.value.trim().toLowerCase();
+    for (const [key, , test] of POLICY_CHECKS) {
+      root.querySelector(`[data-check="${key}"]`)?.classList.toggle('ok', Boolean(form.password.value) && test(form.password.value, user));
+    }
   };
   const setMode = (mode) => {
     form.dataset.mode = mode;
-    root.querySelectorAll('[data-mode]').forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === mode));
-    root.querySelector('#newPasswordField').hidden = mode !== 'legacy';
-    root.querySelector('#newPassword').required = mode === 'legacy';
+    root.querySelector('.auth-card').dataset.authMode = mode;
+    root.querySelectorAll('[data-mode]').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.mode === mode);
+      if (tab.classList.contains('tab')) tab.setAttribute('aria-selected', String(tab.dataset.mode === mode));
+    });
+    form.confirmPassword.required = mode === 'register';
+    form.newPassword.required = mode === 'legacy';
     root.querySelector('#passwordLabel').textContent = mode === 'legacy' ? 'Old password' : 'Password';
-    root.querySelector('#password').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-    submit.innerHTML = { login: 'Log in <span>→</span>', register: 'Create account <span>→</span>', legacy: 'Upgrade account <span>→</span>' }[mode];
+    form.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
+    submit.querySelector('.btn-label').textContent = labels[mode];
+    root.querySelector('#authRoute').textContent = routes[mode];
     root.querySelector('#authFootnote').textContent = footnotes[mode];
+    updatePolicy();
   };
   setMode(initialMode);
-  root.querySelectorAll('[data-mode]').forEach((button) => button.addEventListener('click', () => setMode(button.dataset.mode)));
+  root.querySelectorAll('.tab[data-mode]').forEach((button) => button.addEventListener('click', () => setMode(button.dataset.mode)));
+  form.password.addEventListener('input', updatePolicy);
+  form.username.addEventListener('input', updatePolicy);
+  root.querySelectorAll('[data-reveal]').forEach((button) => button.addEventListener('click', () => {
+    const input = root.querySelector(`#${button.dataset.reveal}`);
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.classList.toggle('on', show);
+    button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  }));
   root.querySelector('[data-action="delete-legacy-keys"]')?.addEventListener('click', () => {
     for (const entry of scanLegacyLocalKeys(storage)) if (entry.kind === 'plaintext-private-key') removeLegacyLocalKey(storage, entry.username);
     showAuth('The unencrypted legacy key was deleted from this browser.', form.username.value, form.dataset.mode);
@@ -187,14 +334,21 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
     const username = form.username.value.trim().toLowerCase();
     const password = form.password.value;
     const newPassword = form.newPassword.value;
+    if (!/^[a-z0-9_-]{3,24}$/.test(username)) return showAuth('Username must be 3–24 characters: letters, numbers, _ or -.', username, mode);
+    if (!password) return showAuth('Enter your password.', username, mode);
     if (mode === 'register') {
       const problem = checkPassword(password, username);
       if (problem) return showAuth(problem, username, mode);
+      if (form.confirmPassword.value !== password) return showAuth('The two passwords do not match. There is no recovery, so type it carefully.', username, mode);
     }
+    if (mode === 'legacy' && !newPassword) return showAuth('Choose a new password for the upgraded account.', username, mode);
     submit.disabled = true;
-    submit.textContent = { login: 'Authenticating (Argon2id)…', register: 'Generating keys…', legacy: 'Upgrading account…' }[mode];
+    root.querySelector('.auth-card').classList.add('is-working');
+    submit.querySelector('.btn-label').textContent = { login: 'Authenticating (Argon2id)…', register: 'Generating keys…', legacy: 'Upgrading account…' }[mode];
+    getAuthGlobe().pulse(0);
+    getAuthGlobe().pulse(2);
     // Let the button repaint before the CPU-heavy Argon2id / key generation work starts.
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise((resolve) => setTimeout(resolve, 60));
     const client = createClient();
     try {
       if (mode === 'register') await client.register(username, password);
@@ -214,17 +368,20 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
 function createClient() {
   const client = new ChatClient({ storage });
   client.on('trace', (event) => {
+    activityWave?.bump(event.outcome === 'failure' ? 0.9 : 0.35);
     state.cryptoEvents.unshift(event);
     state.cryptoEvents = state.cryptoEvents.slice(0, 150);
-    if (state.view === 'trace') renderApp();
+    if (state.view === 'trace' || state.view === 'chat') renderApp();
   });
   client.on('message', ({ peer }) => {
+    if (peer === state.active) chatGlobe?.pulse(0, { reverse: true });
+    activityWave?.bump(0.9);
     if (peer !== state.active || state.view !== 'chat') state.unread[peer] = (state.unread[peer] || 0) + 1;
     if (!state.users.some((user) => user.username === peer)) refreshUsers();
     renderApp();
   });
   client.on('history', () => renderApp());
-  client.on('sent', () => { state.status = 'Delivered to relay'; renderApp(); });
+  client.on('sent', ({ peer }) => { if (peer === state.active) chatGlobe?.pulse(0); activityWave?.bump(0.9); state.status = 'Delivered to relay'; renderApp(); });
   client.on('send-failed', ({ error }) => { state.status = `Relay rejected a message: ${error ?? 'unknown error'}`; renderApp(); });
   client.on('rejected', ({ code, claimedFrom }) => {
     addNotice(`A message claiming to be from ${claimedFrom} was discarded: it ${REJECTION_TEXT[code] ?? `failed verification (${code})`}.`, code === 'replay' ? 'info' : 'danger');
@@ -255,6 +412,8 @@ async function enterChat(client) {
   client.connect();
   renderApp();
   if (state.active) openConversation(state.active);
+  state.mobilePane = 'list'; // on phones, start at the contact list
+  renderApp();
 }
 
 async function signOut(message = '') {
@@ -263,6 +422,7 @@ async function signOut(message = '') {
   state.me = null;
   await client?.logout().catch(() => {});
   Object.assign(state, {
+    search: '', lastView: null, mobilePane: 'list',
     users: [], active: null, draft: '', drafts: {}, unread: {}, notices: [], cryptoEvents: [], securityTests: [], showSafety: false, view: 'chat',
   });
   showAuth(message, me ?? '');
@@ -279,6 +439,7 @@ async function refreshUsers() {
 function openConversation(username) {
   if (state.active) state.drafts[state.active] = state.draft;
   state.active = username;
+  state.mobilePane = 'chat';
   state.unread[username] = 0;
   state.draft = state.drafts[username] ?? '';
   state.showSafety = false;
@@ -313,42 +474,60 @@ async function sendMessage() {
 
 // ----- chat rendering -------------------------------------------------------------------------
 
-function contactBadge(username) {
+function contactState(username) {
   const user = state.users.find((entry) => entry.username === username);
-  if (user?.legacy) return '<span class="badge legacy">needs upgrade</span>';
-  const contact = state.client?.contact(username) ?? { state: 'unknown' };
+  if (user?.legacy) return 'legacy';
+  return (state.client?.contact(username) ?? { state: 'unknown' }).state;
+}
+
+function contactBadge(username) {
   return {
+    legacy: '<span class="badge legacy">needs upgrade</span>',
     verified: '<span class="badge verified">✓ verified</span>',
     unverified: '<span class="badge unverified">unverified</span>',
     changed: '<span class="badge changed">⚠ key changed</span>',
     unknown: '<span class="badge legacy">not contacted</span>',
-  }[contact.state];
+  }[contactState(username)];
+}
+
+function avatar(username, size = '') {
+  const hue = [...username].reduce((acc, char) => acc + char.charCodeAt(0), 0) % 5;
+  return `<span class="avatar-ring ring-${contactState(username)} ${size}"><span class="contact-avatar avatar-${hue}">${escapeHtml(username.slice(0, 1).toUpperCase())}</span></span>`;
 }
 
 function messageBadges(message, mine) {
   if (message.legacy) return '<span class="badge legacy">legacy · sender NOT authenticated</span>';
   if (mine) {
-    const label = { sending: 'sending…', sent: 'sent', failed: 'failed', received: '' }[message.status] ?? '';
-    return label ? `<span class="badge ${message.status === 'failed' ? 'danger' : 'legacy'}">${label}</span>` : '';
+    const label = { sending: 'sending…', sent: 'delivered to relay', failed: 'failed', received: '' }[message.status] ?? '';
+    return label ? `<span class="badge ${message.status === 'failed' ? 'danger' : 'muted'}">${label}</span>` : '';
   }
   return `<span class="badge verified" title="Ed25519 + ML-DSA-65 signature and AES-GCM authentication verified">signature ✓</span>${message.verifiedContact ? '' : '<span class="badge unverified" title="This contact\'s key was trusted on first use, not verified by safety number">unverified contact</span>'}`;
 }
+
+const renderedMessageIds = new Set();
 
 function renderMessages() {
   const list = root.querySelector('#messageList');
   if (!list) return;
   if (!state.active) {
-    list.innerHTML = '<div class="empty-state"><div class="empty-icon">✳</div><h3>No conversations yet</h3><p>Create another account in a second browser or private window to test messaging.</p></div>';
+    list.innerHTML = '<div class="empty-state"><div class="empty-orb" aria-hidden="true"></div><h3>No conversations yet</h3><p>Create another account in a second browser or private window to test messaging.</p></div>';
     return;
   }
   const history = state.client.history(state.active);
   if (!history.length) {
-    list.innerHTML = '<div class="empty-state"><div class="empty-icon">↗</div><h3>Start a conversation</h3><p>Messages are signed and encrypted in this browser. The relay only stores ciphertext until it is delivered.</p></div>';
+    list.innerHTML = '<div class="empty-state"><div class="empty-orb" aria-hidden="true"></div><h3>Start a conversation</h3><p>Messages are signed and encrypted in this browser. The relay only stores ciphertext until it is delivered.</p></div>';
     return;
   }
+  let lastDay = '';
   list.innerHTML = history.map((message) => {
     const mine = message.from === state.me;
-    return `<article class="message-row ${mine ? 'mine' : 'theirs'}${message.status === 'failed' ? ' decrypt-error' : ''}"><div class="message-meta"><span>${escapeHtml(mine ? 'You' : message.from)}</span><span class="message-badges">${messageBadges(message, mine)}</span><time>${escapeHtml(formatTime(message.sentAt))}</time></div><div class="bubble">${escapeHtml(message.text)}</div></article>`;
+    const fresh = !renderedMessageIds.has(message.id);
+    renderedMessageIds.add(message.id);
+    let day = '';
+    try { day = new Date(message.sentAt).toDateString(); } catch { /* invalid date */ }
+    const divider = day && day !== lastDay ? `<div class="day-divider"><span>${escapeHtml(new Date(message.sentAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</span></div>` : '';
+    lastDay = day || lastDay;
+    return `${divider}<article class="message-row ${mine ? 'mine' : 'theirs'}${message.status === 'failed' ? ' decrypt-error' : ''}${fresh ? ' fresh' : ''}">${mine ? '' : avatar(message.from, 'tiny')}<div class="message-stack"><div class="message-meta"><span class="who">${escapeHtml(mine ? 'You' : message.from)}</span><time>${escapeHtml(formatTime(message.sentAt))}</time></div><div class="bubble">${escapeHtml(message.text)}</div><div class="message-badges">${messageBadges(message, mine)}</div></div></article>`;
   }).join('');
   list.scrollTop = list.scrollHeight;
 }
@@ -367,8 +546,50 @@ function renderIdentityPanels(activeUser) {
     banner = `<div class="alert-banner info"><span>Your first message will pin ${name}'s identity key (trust on first use). Compare safety numbers afterwards to protect against a malicious server.</span></div>`;
   }
   const safety = state.showSafety ? state.client.safetyNumber(activeUser.username) : null;
-  const panel = state.showSafety ? `<div class="safety-panel">${safety ? `Safety number for you and ${name}${contact.state === 'changed' ? ' (with the NEW key)' : ''}. Read it aloud or compare it in person; if it matches on both devices, nobody substituted keys.<div class="safety-number">${safety.split(' ').map((group) => `<span>${group}</span>`).join('')}</div>${contact.state === 'unverified' ? '<button class="small-button" data-action="mark-verified" type="button">Numbers match — mark verified</button>' : contact.state === 'verified' ? '<button class="small-button" data-action="mark-unverified" type="button">Clear verification</button>' : ''}` : `No identity key is pinned for ${name} yet. Exchange a message first.`}</div>` : '';
+  const panel = state.showSafety ? `<div class="safety-panel glass">${safety ? `<p>Safety number for you and ${name}${contact.state === 'changed' ? ' (with the NEW key)' : ''}. Read it aloud or compare it in person; if it matches on both devices, nobody substituted keys.</p><div class="safety-number">${safety.split(' ').map((group) => `<span>${group}</span>`).join('')}</div>${contact.state === 'unverified' ? '<button class="small-button glow" data-action="mark-verified" type="button">Numbers match — mark verified</button>' : contact.state === 'verified' ? '<button class="small-button" data-action="mark-unverified" type="button">Clear verification</button>' : ''}` : `No identity key is pinned for ${name} yet. Exchange a message first.`}</div>` : '';
   return banner + panel;
+}
+
+const TRUST_COPY = {
+  verified: ['Verified', 'Safety numbers compared out of band.'],
+  unverified: ['Trusted on first use', 'Compare safety numbers to defeat a lying server.'],
+  changed: ['Key changed', 'Sending is blocked until you verify the new key.'],
+  unknown: ['Not contacted', 'The first message pins their identity key.'],
+  legacy: ['Needs upgrade', 'This account has not moved to v0.6 yet.'],
+};
+
+function renderInspector(activeUser) {
+  const peer = activeUser?.username ?? null;
+  const trust = peer ? contactState(peer) : 'unknown';
+  const contact = peer && !activeUser.legacy ? state.client.contact(peer) : null;
+  const [trustTitle, trustNote] = TRUST_COPY[trust];
+  const recent = state.cryptoEvents.slice(0, 4).map((event) => `<li class="${event.outcome}"><i></i><span>${escapeHtml(event.title)}</span><time>${escapeHtml(new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</time></li>`).join('');
+  const layers = [
+    ['Login', 'OPAQUE + Argon2id'],
+    ['Session', 'PQXDH · X25519 + ML-KEM-768'],
+    ['Messages', 'Double Ratchet · AES-256-GCM'],
+    ['Identity', 'Ed25519 + ML-DSA-65'],
+  ];
+  return `
+    <aside class="inspector glass" aria-label="Session inspector">
+      <p class="eyebrow">SESSION INSPECTOR</p>
+      <div class="inspector-globe"><div class="globe-slot" data-slot="chat-globe"></div><p class="globe-caption mono">Illustration · no location data</p></div>
+      <div class="inspector-card spotlight trust-${trust}">
+        <div class="card-row"><span class="mono label">TRUST</span><span class="trust-chip">${escapeHtml(trustTitle)}</span></div>
+        <p class="card-note">${escapeHtml(trustNote)}</p>
+        <div class="fp-row"><span class="mono label">YOU</span><code>${escapeHtml(shortFp(state.client.fingerprint))}</code></div>
+        <div class="fp-row"><span class="mono label">${escapeHtml(peer ?? 'PEER')}</span><code>${escapeHtml(contact?.fp ? shortFp(contact.newFp ?? contact.fp) : '— not pinned yet')}</code></div>
+      </div>
+      <div class="inspector-card spotlight">
+        <span class="mono label">PROTOCOL STACK</span>
+        <ul class="stack-list">${layers.map(([layer, value]) => `<li><i></i><span>${layer}</span><strong>${value}</strong></li>`).join('')}</ul>
+      </div>
+      <div class="inspector-card spotlight">
+        <div class="card-row"><span class="mono label">LIVE ACTIVITY</span><span class="mono dim">${state.cryptoEvents.length} events</span></div>
+        <div class="wave-slot" data-slot="wave"></div>
+        <ul class="mini-trace">${recent || '<li class="info"><i></i><span>No operations yet</span></li>'}</ul>
+      </div>
+    </aside>`;
 }
 
 function renderChatWorkspace() {
@@ -376,34 +597,40 @@ function renderChatWorkspace() {
   const contact = activeUser && !activeUser.legacy ? state.client.contact(activeUser.username) : null;
   const canSend = Boolean(activeUser && !activeUser.legacy && contact?.state !== 'changed');
   const notices = state.notices.map((notice, index) => `<div class="alert-banner ${notice.kind === 'info' ? 'info' : ''}"><span>${escapeHtml(notice.text)}</span><span class="actions"><button class="small-button" data-dismiss="${index}" type="button">Dismiss</button></span></div>`).join('');
+  const query = state.search.trim().toLowerCase();
+  const visibleUsers = state.users.filter((user) => !query || user.username.includes(query));
+  const online = state.users.filter((user) => user.online).length;
+  updateChatGlobe(activeUser?.username ?? null);
   return `
-    <main class="workspace">
-      <aside class="sidebar">
-        <div class="sidebar-heading"><div><p class="eyebrow">YOUR SPACE</p><h2>Messages</h2></div><span class="count-pill">${state.users.length}</span></div>
+    <main class="workspace" data-pane="${state.mobilePane}">
+      <aside class="sidebar glass">
+        <div class="sidebar-heading"><div><p class="eyebrow">SECURE CHANNELS</p><h2>Messages</h2></div><span class="count-pill" title="${online} online">${online}<small>/${state.users.length}</small></span></div>
+        <label class="search-field">${ICONS.search}<input id="contactSearch" type="search" placeholder="Search contacts" autocomplete="off" value="${escapeHtml(state.search)}" aria-label="Search contacts" /></label>
         <div class="contact-list">
-          ${state.users.length ? state.users.map((user) => `
-            <button class="contact ${user.username === state.active ? 'selected' : ''} ${user.legacy ? 'legacy-contact' : ''}" data-user="${escapeHtml(user.username)}" type="button">
-              <span class="contact-avatar avatar-${[...user.username].reduce((acc, char) => acc + char.charCodeAt(0), 0) % 5}">${escapeHtml(user.username.slice(0, 1).toUpperCase())}</span>
+          ${visibleUsers.length ? visibleUsers.map((user) => `
+            <button class="contact spotlight ${user.username === state.active ? 'selected' : ''} ${user.legacy ? 'legacy-contact' : ''}" data-user="${escapeHtml(user.username)}" type="button">
+              ${avatar(user.username)}
               <span class="contact-copy"><strong>${escapeHtml(user.username)}</strong><small><i class="presence ${user.online ? 'online' : ''}"></i>${user.online ? 'Online' : 'Offline'} · ${contactBadge(user.username)}</small></span>
               ${state.unread[user.username] ? `<span class="unread-count">${state.unread[user.username]}</span>` : ''}
-            </button>`).join('') : '<div class="sidebar-empty">No other accounts yet.<br/><br/>Open another browser and create a second account.</div>'}
+            </button>`).join('') : `<div class="sidebar-empty">${state.users.length ? 'No contact matches that search.' : 'No other accounts yet.<br/><br/>Open another browser and create a second account.'}</div>`}
         </div>
-        <div class="sidebar-footer"><span class="shield-icon">⌑</span><div><strong>End-to-end encrypted</strong><small>Relay sees metadata, not content</small></div></div>
+        <div class="sidebar-footer">${ICONS.shield}<div><strong>End-to-end encrypted</strong><small>The relay sees metadata, not content</small></div></div>
       </aside>
-      <section class="chat-panel">
+      <section class="chat-panel glass">
         <div class="conversation-header">
-          <div class="conversation-person">${activeUser ? `<span class="contact-avatar large">${escapeHtml(activeUser.username.slice(0, 1).toUpperCase())}</span><div><h2>${escapeHtml(activeUser.username)}</h2><p>${contactBadge(activeUser.username)}</p></div>` : '<div><h2>Select a conversation</h2><p>Create two accounts to test the prototype</p></div>'}</div>
-          ${activeUser && !activeUser.legacy ? '<button class="secondary-button" data-action="toggle-safety" type="button">Safety number</button>' : ''}
+          <button class="back-button" data-action="back-to-list" type="button" aria-label="Back to contacts">‹</button>
+          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">${activeUser.legacy ? 'LEGACY ACCOUNT' : 'PQXDH · DOUBLE RATCHET'}</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">NO CONVERSATION</p><h2>Select a conversation</h2><p class="person-status">Create two accounts to test the prototype</p></div>'}</div>
+          ${activeUser && !activeUser.legacy ? `<button class="secondary-button" data-action="toggle-safety" type="button">${ICONS.fingerprint}<span>Safety number</span></button>` : ''}
         </div>
         ${notices}
         ${renderIdentityPanels(activeUser)}
-        <div class="privacy-banner"><span class="lock-glyph">▣</span><p><strong>PQXDH + Double Ratchet, signed with Ed25519 + ML-DSA-65</strong><span>Content is end-to-end encrypted with forward secrecy. The server still sees who messages whom, when, and approximate sizes. Research prototype: not audited.</span></p></div>
-        <div id="messageList" class="message-list"></div>
+        <div id="messageList" class="message-list" aria-live="polite"></div>
         <form id="composer" class="composer">
-          <div class="composer-top"><span class="composer-lock">⌑</span><span>Plaintext never leaves this browser unencrypted</span><span class="char-count">${state.draft.length}/${MAX_TEXT_LENGTH}</span></div>
-          <div class="composer-row"><textarea id="messageInput" maxlength="${MAX_TEXT_LENGTH}" rows="1" placeholder="${canSend ? 'Write an end-to-end encrypted message…' : 'Sending is unavailable for this contact'}" ${canSend ? '' : 'disabled'}></textarea><button id="sendButton" class="send-button" type="submit" aria-label="Send message" ${canSend && !state.sending ? '' : 'disabled'}><span>Send</span><b>↑</b></button></div>
+          <div class="composer-row"><textarea id="messageInput" maxlength="${MAX_TEXT_LENGTH}" rows="1" placeholder="${canSend ? 'Write an end-to-end encrypted message…' : 'Sending is unavailable for this contact'}" ${canSend ? '' : 'disabled'}></textarea><button id="sendButton" class="send-button" type="submit" aria-label="Send message" ${canSend && !state.sending ? '' : 'disabled'}><span>Send</span>${ICONS.send}</button></div>
+          <div class="composer-meta mono"><span>${ICONS.lock}Signed + encrypted in this browser before it leaves</span><span class="char-count">${state.draft.length}/${MAX_TEXT_LENGTH}</span></div>
         </form>
       </section>
+      ${renderInspector(activeUser)}
     </main>`;
 }
 
@@ -414,8 +641,8 @@ function renderAccountView() {
   return `
     <main class="tool-page">
       <div class="tool-heading"><div><p class="eyebrow">ACCOUNT AND KEY CUSTODY</p><h1>Account</h1><p>Your private keys live only inside an encrypted vault that this browser unlocks with a key derived from your password through OPAQUE. The server stores the vault as ciphertext.</p></div></div>
-      <div class="panel-card fingerprint-card"><div class="panel-heading"><div><p class="eyebrow">YOUR IDENTITY</p><h2>Identity fingerprint</h2></div><span class="status-tag">PUBLIC</span></div><strong class="fingerprint-value">${escapeHtml(shortFp(state.client.fingerprint))}</strong><p class="panel-note">SHA-256 over your username and Ed25519, ML-DSA-65 and X25519 identity public keys (first 96 bits shown). Contacts verify you with the per-conversation safety number.</p></div>
-      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">CHANGE PASSWORD</p><h2>Re-wrap the vault</h2></div></div>
+      <div class="panel-card spotlight fingerprint-card"><div class="panel-heading"><div><p class="eyebrow">YOUR IDENTITY</p><h2>Identity fingerprint</h2></div><span class="status-tag">PUBLIC</span></div><strong class="fingerprint-value">${escapeHtml(shortFp(state.client.fingerprint))}</strong><p class="panel-note">SHA-256 over your username and Ed25519, ML-DSA-65 and X25519 identity public keys (first 96 bits shown). Contacts verify you with the per-conversation safety number.</p></div>
+      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">CHANGE PASSWORD</p><h2>Re-wrap the vault</h2></div></div>
         <form id="passwordForm" class="inline-form">
           <label for="currentPassword">Current password</label><input id="currentPassword" type="password" autocomplete="current-password" required />
           <label for="nextPassword">New password (${PASSWORD_MIN_LENGTH}+ characters)</label><input id="nextPassword" type="password" autocomplete="new-password" required />
@@ -423,7 +650,7 @@ function renderAccountView() {
         </form>
         <p class="panel-note">A fresh OPAQUE login proves the current password, then a new OPAQUE record is registered and the vault is re-encrypted under a new data key. Other sessions are signed out. There is no password recovery: a forgotten password means a new account.</p>
       </div>
-      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">SECURITY EVENTS</p><h2>Rejected messages and key changes</h2></div><span class="status-tag">${log.length}</span></div>
+      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">SECURITY EVENTS</p><h2>Rejected messages and key changes</h2></div><span class="status-tag">${log.length}</span></div>
         ${log.length ? `<ul class="security-log">${log.map((entry) => `<li><strong>${escapeHtml(new Date(entry.at).toLocaleString())}</strong> · ${escapeHtml(entry.code)} · claimed sender ${escapeHtml(entry.claimedFrom)}</li>`).join('')}</ul>` : '<div class="event-empty">No security events.</div>'}
       </div>
     </main>`;
@@ -438,11 +665,11 @@ function renderTraceView() {
     <main class="tool-page">
       <div class="tool-heading"><div><p class="eyebrow">LIVE PROTOCOL OBSERVABILITY</p><h1>Crypto Trace</h1><p>Operations performed by this browser, with sizes and timings. Keys, shared secrets, values derived from secrets, and plaintext are never shown or exported.</p></div><div class="heading-actions"><button class="secondary-button" data-action="clear-trace" type="button">Clear timeline</button><button class="primary-button" data-action="export-report" type="button">Export report ↗</button></div></div>
       <div class="note-grid">
-        <div class="note-card"><span class="note-kicker">01 / LOGIN</span><h3>OPAQUE</h3><p>${escapeHtml(ALGORITHMS.authentication)}.</p></div>
-        <div class="note-card"><span class="note-kicker">02 / SESSION</span><h3>PQXDH</h3><p>${escapeHtml(ALGORITHMS.sessionSetup)}. A session is reported as established only after the first message authenticates.</p></div>
-        <div class="note-card"><span class="note-kicker">03 / MESSAGES</span><h3>Double Ratchet</h3><p>${escapeHtml(ALGORITHMS.messaging)}; ${escapeHtml(ALGORITHMS.identity)}.</p></div>
+        <div class="note-card spotlight"><span class="note-kicker">01 / LOGIN</span><h3>OPAQUE</h3><p>${escapeHtml(ALGORITHMS.authentication)}.</p></div>
+        <div class="note-card spotlight"><span class="note-kicker">02 / SESSION</span><h3>PQXDH</h3><p>${escapeHtml(ALGORITHMS.sessionSetup)}. A session is reported as established only after the first message authenticates.</p></div>
+        <div class="note-card spotlight"><span class="note-kicker">03 / MESSAGES</span><h3>Double Ratchet</h3><p>${escapeHtml(ALGORITHMS.messaging)}; ${escapeHtml(ALGORITHMS.identity)}.</p></div>
       </div>
-      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">EVENT TIMELINE</p><h2>Cryptographic operations</h2></div><span class="status-tag">${state.cryptoEvents.length} EVENTS</span></div><div class="event-list">${events || '<div class="event-empty">No events yet. Send or receive a message to populate this timeline.</div>'}</div></div>
+      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">EVENT TIMELINE</p><h2>Cryptographic operations</h2></div><span class="status-tag">${state.cryptoEvents.length} EVENTS</span></div><div class="event-list">${events || '<div class="event-empty">No events yet. Send or receive a message to populate this timeline.</div>'}</div></div>
       <p class="disclaimer-line">An educational observability aid, not an audit. Timings of the whole receive pipeline are shown only locally and are not secret-dependent per operation.</p>
     </main>`;
 }
@@ -514,16 +741,16 @@ function renderBenchmarkView() {
   const bar = (value) => (value == null ? 0 : Math.max(1, (value / chartMax) * 100));
   const chart = result ? `<div class="chart-list"><div class="chart-row"><div class="chart-label"><span>ML-KEM-768 encap + decap (pure JS)</span><strong>${kemMedian == null ? '—' : escapeHtml(formatMs(kemMedian))}</strong></div><progress class="research-progress chart-progress" max="100" value="${bar(kemMedian)}"></progress></div><div class="chart-row"><div class="chart-label"><span>X25519 setup + ECDH both sides (native)</span><strong>${xMedian == null ? (result.x25519Supported ? '—' : 'Not supported') : escapeHtml(formatMs(xMedian))}</strong></div><progress class="research-progress chart-progress classical-progress" max="100" value="${bar(xMedian)}"></progress></div></div>` : '';
   const sizeCards = result ? `
-    <div class="metric-grid"><div class="metric-card"><span>ML-KEM public key</span><strong>${escapeHtml(formatBytes(result.sizes.kemPublicKeyBytes))}</strong><small>Observed byte length</small></div><div class="metric-card"><span>ML-KEM ciphertext</span><strong>${escapeHtml(formatBytes(result.sizes.kemCiphertextBytes))}</strong><small>Base64: ${escapeHtml(formatBytes(result.sizes.kemCiphertextBase64Bytes))}</small></div><div class="metric-card"><span>X25519 public key</span><strong>${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xPublicKeyBytes)) : 'Not supported'}</strong><small>${result.x25519Supported ? 'Observed byte length' : escapeHtml(result.x25519Error || 'Unavailable')}</small></div><div class="metric-card"><span>1 KiB envelope (JSON)</span><strong>ML-KEM ${escapeHtml(formatBytes(result.sizes.kemEnvelopeJsonBytes))}</strong><small>X25519 ${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xEnvelopeJsonBytes)) : 'not supported'}</small></div></div>` : '';
+    <div class="metric-grid"><div class="metric-card spotlight"><span>ML-KEM public key</span><strong>${escapeHtml(formatBytes(result.sizes.kemPublicKeyBytes))}</strong><small>Observed byte length</small></div><div class="metric-card spotlight"><span>ML-KEM ciphertext</span><strong>${escapeHtml(formatBytes(result.sizes.kemCiphertextBytes))}</strong><small>Base64: ${escapeHtml(formatBytes(result.sizes.kemCiphertextBase64Bytes))}</small></div><div class="metric-card spotlight"><span>X25519 public key</span><strong>${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xPublicKeyBytes)) : 'Not supported'}</strong><small>${result.x25519Supported ? 'Observed byte length' : escapeHtml(result.x25519Error || 'Unavailable')}</small></div><div class="metric-card spotlight"><span>1 KiB envelope (JSON)</span><strong>ML-KEM ${escapeHtml(formatBytes(result.sizes.kemEnvelopeJsonBytes))}</strong><small>X25519 ${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xEnvelopeJsonBytes)) : 'not supported'}</small></div></div>` : '';
   return `
     <main class="tool-page">
       <div class="tool-heading"><div><p class="eyebrow">REPRODUCIBLE CLIENT-SIDE EXPERIMENT</p><h1>Benchmark Lab</h1><p>Measure ML-KEM-768 and an X25519 baseline in this browser. Read the methodology note: the two run in different implementation environments.</p></div><div class="heading-actions"><label class="sample-control">Samples <input id="benchmarkIterations" type="number" min="20" max="500" step="10" value="${result?.sampleCount ?? 100}" ${state.benchmarkRunning ? 'disabled' : ''}></label><button id="runBenchmarks" class="primary-button" type="button" ${state.benchmarkRunning ? 'disabled' : ''}>${state.benchmarkRunning ? 'Running…' : 'Run benchmark ↗'}</button>${result ? '<button class="secondary-button" data-action="download-benchmark-csv" type="button">Download raw CSV</button>' : ''}<button class="secondary-button" data-action="export-report" type="button">Export report</button></div></div>
-      <div class="panel-card warning-card"><div class="panel-heading"><div><p class="eyebrow">METHODOLOGY</p><h2>Not an apples-to-apples comparison</h2></div><span class="status-tag">READ FIRST</span></div><p class="panel-note">${escapeHtml(BENCHMARK_METHODOLOGY)} The production protocol uses X25519 and ML-KEM-768 together (hybrid), so its cost is roughly the sum, not a choice between them.</p></div>
-      ${state.benchmarkRunning ? `<div class="panel-card"><div class="benchmark-progress"><div class="spinner"></div><div><strong id="benchmarkProgressText">Running ${state.benchmarkProgress}%</strong><p>Executing real cryptographic operations.</p><progress id="benchmarkProgressBar" class="research-progress progress-track" max="100" value="${state.benchmarkProgress}"></progress></div></div></div>` : ''}
+      <div class="panel-card spotlight warning-card"><div class="panel-heading"><div><p class="eyebrow">METHODOLOGY</p><h2>Not an apples-to-apples comparison</h2></div><span class="status-tag">READ FIRST</span></div><p class="panel-note">${escapeHtml(BENCHMARK_METHODOLOGY)} The production protocol uses X25519 and ML-KEM-768 together (hybrid), so its cost is roughly the sum, not a choice between them.</p></div>
+      ${state.benchmarkRunning ? `<div class="panel-card spotlight"><div class="benchmark-progress"><div class="spinner"></div><div><strong id="benchmarkProgressText">Running ${state.benchmarkProgress}%</strong><p>Executing real cryptographic operations.</p><progress id="benchmarkProgressBar" class="research-progress progress-track" max="100" value="${state.benchmarkProgress}"></progress></div></div></div>` : ''}
       ${result ? `<div class="benchmark-summary"><div><span>Samples per operation</span><strong>${result.sampleCount}</strong></div><div><span>Warm-up samples</span><strong>${result.warmupCount}</strong></div><div><span>Payload</span><strong>${formatBytes(result.payloadBytes)}</strong></div><div><span>Completed at</span><strong>${escapeHtml(new Date(result.completedAt).toLocaleString())}</strong></div><div><span>X25519 support</span><strong>${result.x25519Supported ? 'Available' : 'Not available'}</strong></div></div>` : ''}
       ${sizeCards}
-      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">KEY ESTABLISHMENT</p><h2>Median per-exchange time</h2></div><span class="status-tag">LIVE RESULTS</span></div>${chart || '<div class="event-empty">Run the benchmark to generate measured results.</div>'}</div>
-      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">STATISTICAL SUMMARY</p><h2>Measurements per operation</h2></div><span class="status-tag">MEAN / MEDIAN / P95 / SD</span></div>${table}</div>
+      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">KEY ESTABLISHMENT</p><h2>Median per-exchange time</h2></div><span class="status-tag">LIVE RESULTS</span></div>${chart || '<div class="event-empty">Run the benchmark to generate measured results.</div>'}</div>
+      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">STATISTICAL SUMMARY</p><h2>Measurements per operation</h2></div><span class="status-tag">MEAN / MEDIAN / P95 / SD</span></div>${table}</div>
       <p class="disclaimer-line">Results are device/browser-specific. Raw samples contain timings and byte lengths only.</p>
     </main>`;
 }
@@ -678,8 +905,8 @@ function renderSecurityTestsView() {
   return `
     <main class="tool-page">
       <div class="tool-heading"><div><p class="eyebrow">ATTACKS ON REAL ENVELOPES</p><h1>Security Tests</h1><p>These tests call the same encryptEnvelope / openEnvelope / vault functions the chat uses, on disposable identities. A PASS means the attack was rejected as expected; it does not certify the application.</p></div><div class="heading-actions"><button id="runSecurityTests" class="primary-button" type="button" ${state.securityTestsRunning ? 'disabled' : ''}>${state.securityTestsRunning ? 'Running tests…' : 'Run security tests ↗'}</button><button class="secondary-button" data-action="export-report" type="button">Export report</button></div></div>
-      <div class="metric-grid"><div class="metric-card"><span>Passed</span><strong>${passed}</strong><small>Attack rejected as expected</small></div><div class="metric-card"><span>Failed</span><strong>${failed}</strong><small>Unexpected behaviour</small></div><div class="metric-card"><span>Test material</span><strong>Disposable</strong><small>No account keys or messages used</small></div><div class="metric-card"><span>Server path</span><strong>npm test</strong><small>Relay attacks run in the automated suite</small></div></div>
-      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">OBSERVED RESULTS</p><h2>Execution results</h2></div><span class="status-tag">${results.length} TESTS</span></div>${rows}</div>
+      <div class="metric-grid"><div class="metric-card spotlight"><span>Passed</span><strong>${passed}</strong><small>Attack rejected as expected</small></div><div class="metric-card spotlight"><span>Failed</span><strong>${failed}</strong><small>Unexpected behaviour</small></div><div class="metric-card spotlight"><span>Test material</span><strong>Disposable</strong><small>No account keys or messages used</small></div><div class="metric-card spotlight"><span>Server path</span><strong>npm test</strong><small>Relay attacks run in the automated suite</small></div></div>
+      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">OBSERVED RESULTS</p><h2>Execution results</h2></div><span class="status-tag">${results.length} TESTS</span></div>${rows}</div>
     </main>`;
 }
 
@@ -735,7 +962,16 @@ function bindView() {
     renderApp();
   });
 
+  root.querySelector('#contactSearch')?.addEventListener('input', (event) => {
+    state.search = event.target.value;
+    renderApp();
+  });
   root.querySelectorAll('[data-user]').forEach((button) => button.addEventListener('click', () => openConversation(button.dataset.user)));
+  root.querySelector('[data-action="back-to-list"]')?.addEventListener('click', () => {
+    if (state.active) state.drafts[state.active] = state.draft;
+    state.mobilePane = 'list';
+    renderApp();
+  });
   root.querySelectorAll('[data-dismiss]').forEach((button) => button.addEventListener('click', () => {
     state.notices.splice(Number(button.dataset.dismiss), 1);
     renderApp();
@@ -792,37 +1028,72 @@ function renderApp() {
   if (!state.me || !state.client) return;
   const previousTextarea = root.querySelector('#messageInput');
   const restoreFocus = Boolean(previousTextarea && document.activeElement === previousTextarea);
-  const statusClass = state.status === 'Connected' || state.status === 'Delivered to relay' ? 'good' : 'neutral';
+  const caret = restoreFocus ? [previousTextarea.selectionStart, previousTextarea.selectionEnd] : null;
+  const searchInput = root.querySelector('#contactSearch');
+  const restoreSearch = Boolean(searchInput && document.activeElement === searchInput);
+  const contactScroll = root.querySelector('.contact-list')?.scrollTop ?? 0;
+  const pageScroll = root.querySelector('.tool-page')?.scrollTop ?? 0;
+  const entering = state.lastView !== state.view;
+  state.lastView = state.view;
+  const connected = state.status === 'Connected' || state.status === 'Delivered to relay';
+  const statusClass = connected ? 'good' : /reconnect|Disconnected|rejected|Could not|Not sent/i.test(state.status) ? 'bad' : 'neutral';
+  const online = state.users.filter((user) => user.online).length;
   const nav = [['chat', 'Messages'], ['trace', 'Crypto Trace'], ['benchmark', 'Benchmark Lab'], ['tests', 'Security Tests'], ['account', 'Account']];
   root.innerHTML = `
-    <div class="app-shell">
-      <header class="topbar">
-        <div class="brand-lockup"><div class="brand-mark small">Q<span>+</span></div><div><strong>QuantumSafe <span>Chat</span></strong><small>MESSAGING + RESEARCH LAB</small></div></div>
-        <nav class="main-nav" aria-label="Application sections">${nav.map(([view, label]) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" type="button">${label}</button>`).join('')}</nav>
-        <div class="topbar-right"><div class="connection-pill ${statusClass}"><i></i>${escapeHtml(state.status)}</div><div class="account-chip"><span class="avatar">${escapeHtml(state.me.slice(0, 1).toUpperCase())}</span><span>${escapeHtml(state.me)}</span></div><button id="logoutButton" class="logout-button" type="button">Log out</button></div>
+    <div class="app-shell ${entering ? 'view-enter' : ''}" data-screen="${state.view}">
+      ${backdrop()}
+      <header class="topbar glass">
+        <div class="brand">${brandMark()}<span class="wordmark">QuantumSafe<em>.</em></span></div>
+        <nav class="main-nav" aria-label="Application sections">${nav.map(([view, label]) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" type="button" ${state.view === view ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
+        <div class="topbar-right"><div class="connection-pill ${statusClass}" role="status"><i></i><span>${escapeHtml(state.status)}</span></div><div class="account-chip">${avatar(state.me, 'small')}<span>${escapeHtml(state.me)}</span></div><button id="logoutButton" class="logout-button" type="button" aria-label="Log out">${ICONS.logout}<span>Log out</span></button></div>
       </header>
       ${renderView()}
-      <footer class="app-footer"><span><i class="footer-dot"></i> RESEARCH PROTOTYPE · NOT INDEPENDENTLY AUDITED</span><span>See SECURITY.md for the threat model and limitations</span></footer>
+      <footer class="statusbar mono">
+        <span class="${connected ? 'ok' : ''}"><i class="pulse-dot ${connected ? 'good' : statusClass === 'bad' ? 'bad' : ''}"></i>${connected ? 'Encrypted relay link active' : escapeHtml(state.status)}</span>
+        <span>${online} of ${state.users.length} contacts online</span>
+        <span class="hide-sm">PQXDH · ML-KEM-768 · ML-DSA-65</span>
+        <span class="hide-sm">Research prototype · not independently audited</span>
+      </footer>
     </div>`;
   root.querySelector('#logoutButton').addEventListener('click', () => signOut());
-  root.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => {
+  root.querySelectorAll('.nav-item[data-view]').forEach((button) => button.addEventListener('click', () => {
     if (state.active) state.drafts[state.active] = state.draft;
     state.view = button.dataset.view;
     if (state.view === 'chat' && state.active) state.unread[state.active] = 0;
     renderApp();
   }));
   bindView();
-  if (restoreFocus) root.querySelector('#messageInput')?.focus({ preventScroll: true });
+  mountPersistent();
+  const list = root.querySelector('.contact-list');
+  if (list) list.scrollTop = contactScroll;
+  const page = root.querySelector('.tool-page');
+  if (page && !entering) page.scrollTop = pageScroll;
+  if (restoreFocus) {
+    const textarea = root.querySelector('#messageInput');
+    textarea?.focus({ preventScroll: true });
+    if (textarea && caret) textarea.setSelectionRange(Math.min(caret[0], textarea.value.length), Math.min(caret[1], textarea.value.length));
+  }
+  if (restoreSearch) {
+    const input = root.querySelector('#contactSearch');
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }
 }
 
 async function start() {
+  installSpotlight();
   // A server session cookie may survive a reload, but the vault key does not: ask for the password again.
+  let message = '';
+  let username = '';
   try {
     const response = await fetch('/api/session', { credentials: 'same-origin' });
-    const { username } = response.ok ? await response.json() : {};
-    if (username) return showAuth('Enter your password to unlock your encrypted keys on this device.', username);
+    ({ username } = response.ok ? await response.json() : {});
+    if (username) message = 'Enter your password to unlock your encrypted keys on this device.';
   } catch { /* offline or no session */ }
-  showAuth();
+  showAuth(message, username ?? '');
+  if (!portalAlreadySeen()) {
+    await runPortal({ behind: root, onEnter: () => root.querySelector('#username')?.focus({ preventScroll: true }) });
+  }
 }
 
 start();

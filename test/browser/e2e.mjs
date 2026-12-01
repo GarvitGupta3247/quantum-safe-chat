@@ -56,13 +56,17 @@ async function newUser(name) {
   page.on('pageerror', (error) => problems.push(`[${name}] pageerror ${error.message}`));
   page.on('request', (request) => outbound.push({ who: name, url: request.url(), body: request.postData() ?? '' }));
   await page.goto(ORIGIN);
+  // First visit in a browser session shows the letter-portal intro; enter through it.
+  await page.click('#portalEnter');
+  await page.waitForSelector('.portal', { state: 'detached', timeout: 15000 });
   return { context, page };
 }
 
 async function authenticate(page, mode, username, password) {
-  await page.click(`[data-mode="${mode}"]`);
+  await page.click(`.tab[data-mode="${mode}"]`);
   await page.fill('#username', username);
   await page.fill('#password', password);
+  if (mode === 'register') await page.fill('#confirmPassword', password);
   const started = Date.now();
   await page.click('#authSubmit');
   await page.waitForSelector('.app-shell', { timeout: 60000 });
