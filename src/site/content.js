@@ -36,7 +36,7 @@ export const algorithms = [
 
 export const features = {
   eyebrow: 'What it does',
-  heading: 'Built in',
+  heading: ['Built', 'right in'],
   // tone = the card's paper colour; href = where the card leads.
   items: [
     { glyph: 'PQ', title: 'Post-quantum handshake', caption: 'PQXDH: X25519 + ML-KEM-768', tone: 'blush', href: '#how' },
@@ -46,7 +46,8 @@ export const features = {
     { glyph: '60', title: 'Safety numbers', caption: 'Compare 60 digits to catch a key swap', tone: 'sand', href: '#faq' },
     { glyph: 'Lb', title: 'Research lab', caption: 'Live crypto trace, benchmarks, attack tests', tone: 'off', href: '#signin' },
   ],
-  stack: ['Only', 'you', 'and', 'them', 'can', 'read', 'it.'],
+  // The closing line under the cards, set like the original's "We could keep going…".
+  stack: ['Only you and', 'the person you', 'message can read it.'],
   pills: ['Not the server', 'Not the operator', 'Not later'],
 };
 

@@ -152,12 +152,14 @@ function showcaseMarkup() {
 const BRUSH = 'M-60 40 C 120 -20, 280 60, 460 0 C 300 150, 100 110, -60 200 C 120 250, 280 200, 460 240 C 300 380, 100 340, -60 430 C 120 500, 280 470, 460 520';
 
 function featuresMarkup() {
-  const place = ['md:absolute md:left-1/12 md:top-1/4 md:-rotate-6', 'md:absolute md:right-1/12 md:top-1/2 md:rotate-6', 'md:absolute md:bottom-1/4 md:left-1/6 md:rotate-3'];
+  // Like the original's "Selected works": eyebrow at the far left, the heading centred, tall
+  // picture cards, then a big orange closing line with black pills across it and a small button.
+  const place = ['md:absolute md:left-1/3 md:-top-8 md:rotate-3', 'md:absolute md:right-1/6 md:top-1/3 md:-rotate-3', 'md:absolute md:left-1/4 md:top-2/3 md:-rotate-2'];
   return `
   <section id="features" class="bg-cream ${pad}">
-    <div data-reveal class="mb-48 flex flex-col gap-16 lg:mb-96">
-      ${eyebrowEl(features.eyebrow)}
-      <h2 class="font-headline text-52 uppercase leading-85 md:text-100">${maskLines([features.heading])}</h2>
+    <div data-reveal class="relative mb-48 grid gap-16 lg:mb-96 lg:grid-cols-12">
+      <div class="lg:absolute lg:left-0 lg:top-0">${eyebrowEl(features.eyebrow)}</div>
+      <h2 class="font-headline text-52 uppercase leading-85 text-ink-black md:text-100 lg:col-span-12 lg:text-center">${maskLines(features.heading)}</h2>
     </div>
     <ul class="grid gap-40 md:grid-cols-2 md:gap-32 lg:grid-cols-3">
       ${features.items.map((item, i) => {
@@ -167,7 +169,7 @@ function featuresMarkup() {
         <a href="${item.href}" class="feature-link" data-tone="${item.tone}">
           <div class="feature-clip" data-feature-clip>
             <div class="feature-media" data-feature-media>
-              <svg viewBox="0 0 400 500" class="feature-art" aria-hidden="true">
+              <svg viewBox="0 0 400 500" preserveAspectRatio="xMidYMid slice" class="feature-art" aria-hidden="true">
                 <defs><mask id="feature-brush-${i}" maskUnits="userSpaceOnUse" x="-100" y="-100" width="600" height="700"><path class="feature-brush" pathLength="1" d="${BRUSH}"/></mask></defs>
                 <g class="art-base">${drawing}</g>
                 <g class="art-alt" mask="url(#feature-brush-${i})">${drawing}</g>
@@ -186,11 +188,13 @@ function featuresMarkup() {
       </li>`;
       }).join('')}
     </ul>
-    <div data-reveal class="relative mt-96 flex flex-col items-center gap-40 text-center lg:mt-160">
-      <p class="font-headline text-52 uppercase leading-85 tracking-stack md:text-80">${maskLines(features.stack, [0, 60, 110, 150, 180, 200, 215])}</p>
-      <ul class="flex flex-wrap justify-center gap-8" aria-label="Who cannot read it">
-        ${features.pills.map((pill, i) => `<li class="pop rounded-pill bg-ink-black px-24 py-12 text-14 font-medium leading-120 text-off-white ${place[i]} ${D[[300, 360, 410][i]]}">${esc(pill)}</li>`).join('')}
-      </ul>
+    <div data-reveal class="mt-96 flex flex-col items-center gap-32 text-center lg:mt-160">
+      <div class="relative">
+        <p class="font-display text-52 font-bold uppercase leading-85 text-signal-orange md:text-80">${maskLines(features.stack, [0, 90, 160])}</p>
+        <ul class="mt-24 flex flex-wrap justify-center gap-8 md:mt-0" aria-label="Who cannot read it">
+          ${features.pills.map((pill, i) => `<li class="pop rounded-pill bg-ink-black px-24 py-8 text-14 font-medium leading-120 text-off-white ${place[i]} ${D[[300, 360, 410][i]]}">${esc(pill)}</li>`).join('')}
+        </ul>
+      </div>
       <div class="fade-up ${D[420]}">${cta('Open the app')}</div>
     </div>
   </section>`;
