@@ -96,7 +96,14 @@ export const faq = {
 // The intro loader's wordmark.
 export const intro = { word: 'QuantumSafe' };
 
+// Laid out like the original's footer: a winking headline, a pointer to the FAQ where the studio had
+// its email, the menu and the app links on the right, a one-liner and a place, then the wordmark.
 export const footer = {
-  heading: ['Say it', 'privately.'],
+  heading: ["That's all", 'we can', 'tell you'],
+  app: { label: 'Before you trust it', links: [{ label: 'Read the FAQ', href: '#faq' }] },
+  menuLabel: 'Main menu',
+  more: [{ label: 'Sign in', href: '#signin' }, { label: 'Create account', href: '#signin', mode: 'register' }],
+  wink: ['Made by humans.', 'Encrypted by maths.'],
+  place: ['Open research,', '2026'],
   note: 'Research prototype · not independently audited',
 };

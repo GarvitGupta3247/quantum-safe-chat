@@ -232,24 +232,39 @@ function faqMarkup() {
   </section>`;
 }
 
+/** A footer link whose letters roll up on hover, one after another (as on the original). */
+function rollLink({ label, href, mode, external = false }) {
+  const chars = [...label].map((ch) => `<span class="roll-char">${ch === ' ' ? '&nbsp;' : esc(ch)}</span>`).join('');
+  return `<a href="${href}" class="roll-link"${mode ? ` data-mode-link="${mode}"` : ''}><span class="sr-only">${esc(label)}</span><span class="roll" aria-hidden="true">${chars}</span>${external ? `<span class="roll-arrow" aria-hidden="true">${arrow('size-12')}</span>` : ''}</a>`;
+}
+
 function footerMarkup() {
+  const label = 'text-18 font-medium leading-100 text-ink-black';
   return `
-  <footer class="overflow-hidden bg-signal-orange px-16 pt-96 text-ink-black md:px-24 lg:px-40 lg:pt-160">
-    <div class="grid gap-64 lg:grid-cols-2">
-      <div data-reveal class="flex flex-col items-start gap-32">
-        <h2 class="font-headline text-52 leading-95">${maskLines(footer.heading)}</h2>
+  <footer class="relative flex flex-col overflow-hidden bg-signal-orange px-16 pt-96 text-ink-black md:px-24 lg:min-h-svh lg:px-20 lg:pt-96">
+    <div class="grid gap-64 lg:grid-cols-12 lg:gap-24">
+      <div data-reveal class="flex flex-col items-start gap-32 lg:col-span-6">
+        <h2 class="font-headline text-52 leading-105 text-off-white md:text-64">${maskLines(footer.heading)}</h2>
         <div class="fade-up ${D[200]}">${cta('Open the app')}</div>
-        <p class="fade-up text-18 font-medium leading-140 ${D[260]}">${esc(footer.note)}</p>
+        <div class="fade-up mt-32 flex flex-col gap-16 ${D[260]}">
+          <p class="${label}">${esc(footer.app.label)}</p>
+          <ul class="flex flex-col gap-8">${footer.app.links.map((link) => `<li>${rollLink(link)}</li>`).join('')}</ul>
+        </div>
       </div>
-      <div data-reveal class="grid grid-cols-2 gap-32 text-18 font-medium leading-140">
-        <nav aria-label="Footer" class="fade-up"><p class="mb-12 uppercase">Menu</p><ul class="flex flex-col gap-8">${nav.map((link) => `<li><a href="${link.href}" class="underline-offset-4 hover:underline">${esc(link.label)}</a></li>`).join('')}</ul></nav>
-        <div class="fade-up ${D[80]}"><p class="mb-12 uppercase">The app</p><ul class="flex flex-col gap-8"><li><a href="#signin" class="underline-offset-4 hover:underline">Sign in</a></li><li><a href="#signin" data-mode-link="register" class="underline-offset-4 hover:underline">Create account</a></li></ul></div>
+      <div data-reveal class="grid grid-cols-2 gap-x-24 gap-y-64 lg:col-span-6 lg:grid-cols-6">
+        <nav aria-label="Footer" class="fade-up flex flex-col gap-16 lg:col-span-2 lg:col-start-3">
+          <p class="${label}">${esc(footer.menuLabel)}</p>
+          <ul class="flex flex-col gap-8">${nav.map((link) => `<li>${rollLink(link)}</li>`).join('')}</ul>
+        </nav>
+        <ul class="fade-up flex flex-col gap-8 lg:col-span-2 lg:col-start-5 ${D[80]}">${footer.more.map((link) => `<li>${rollLink({ ...link, external: true })}</li>`).join('')}</ul>
+        <p class="fade-up text-18 font-medium leading-140 lg:col-span-2 lg:col-start-3 ${D[120]}">${footer.wink.map(esc).join('<br />')}</p>
+        <p class="fade-up text-18 font-bold leading-140 lg:col-span-2 lg:col-start-5 ${D[160]}">${footer.place.map(esc).join('<br />')}</p>
       </div>
     </div>
-    <div data-reveal class="mt-96 lg:mt-160">
-      <svg viewBox="0 0 1000 150" class="fade-up block w-full fill-cream" role="img" aria-label="${esc(site.name)}"><text x="500" y="132" text-anchor="middle" textLength="990" lengthAdjust="spacingAndGlyphs" class="font-display font-bold uppercase" font-size="170">${esc(site.name)}</text></svg>
+    <div class="mt-96 lg:mt-auto">
+      <p class="pb-8 text-12 leading-167">© 2026 QuantumSafe Chat · ${esc(footer.note)}</p>
+      <svg viewBox="0 0 1000 150" class="footer-wordmark block w-full fill-cream" role="img" aria-label="${esc(site.name)}"><text x="500" y="146" text-anchor="middle" textLength="1000" lengthAdjust="spacingAndGlyphs" class="font-display font-bold uppercase" font-size="190">${esc(site.name)}</text></svg>
     </div>
-    <p class="py-24 text-12 leading-167">© 2026 QuantumSafe Chat. ${esc(footer.note)}.</p>
   </footer>`;
 }
 
