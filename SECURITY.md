@@ -83,12 +83,33 @@ Signal's Double Ratchet (`src/protocol/ratchet.js`): X25519 DH ratchet, HKDF-SHA
 HMAC-SHA-256 chain KDF, AES-256-GCM. AES-GCM nonces are random 96-bit values carried in the
 signed header, so even an accidental state rollback cannot cause (key, nonce) reuse.
 
+### 2.5 Post-quantum ratchet (protocol v2, after Signal's SPQR)
+`src/protocol/pqratchet.js` runs a third ratchet next to the Double Ratchet, modelled on Signal's
+SPQR / Triple Ratchet (Connell & Schmidt, Signal, Oct 2025, https://signal.org/blog/spqr/):
+* The parties keep running ML-KEM-768 exchanges inside the conversation. For epoch *t* the session
+  initiator offers a fresh encapsulation key when *t* is odd, the responder when *t* is even; the
+  other side encapsulates exactly once and moves to epoch *t*. Offers and ciphertexts are repeated
+  in every message until answered or acknowledged, so lost or reordered messages cannot stall it,
+  and a sender is never more than one epoch ahead of the receiver.
+* Epoch secrets chain through a post-quantum root seeded from the PQXDH secret:
+  `root_t, key_t = HKDF(ss_t, salt = root_{t-1}, info = (t, SHA-256(ek), SHA-256(ct)))`.
+  Every message key is `HKDF(Double Ratchet key, salt = key_epoch)`, so it needs both ratchets.
+* Used decapsulation keys are deleted at once; epoch keys older than 32 epochs are deleted.
+* All post-quantum header fields are covered by both signatures and the AEAD associated data, and
+  the protocol version is signed: a server cannot strip or alter the ratchet (downgrade).
+* Differences from Signal's SPQR: no erasure-coded chunking (each header carries a whole 1184-byte
+  key or 1088-byte ciphertext, about 2.3 KB extra at most), and strict alternation of roles.
+* Compatibility: sessions created before v2 still decrypt their queued v1 messages but are no
+  longer used for sending; the next message starts a fresh v2 session. A session never mixes
+  versions.
+
 Envelope (`src/protocol/envelope.js`), JSON on the wire, but every security-relevant input is a
 **canonical, type-tagged, length-prefixed binary encoding** (`encodeCanonical`, `src/protocol/bytes.js`):
 * **Signed** (hybrid Ed25519 + ML-DSA-65) over: version, type, sender, recipient, sender and
   recipient identity fingerprints, conversation ID (hash of the sorted usernames), message UUID,
   timestamp, session ID, ratchet header (DH key, PN, N), nonce, the PQXDH header (identity
-  fingerprint, ephemeral key, ML-KEM ciphertext, prekey IDs), and the ciphertext.
+  fingerprint, ephemeral key, ML-KEM ciphertext, prekey IDs), the post-quantum ratchet header
+  (epoch, offered key, ciphertext; protocol v2), and the ciphertext.
 * **AEAD associated data**: the PQXDH session AD plus all of the header fields above.
 * Plaintext is padded to 256-byte buckets (ISO/IEC 7816-4) to blur message lengths.
 
@@ -113,7 +134,7 @@ tolerated (up to 256 skipped keys per chain, 1,000 total).
 | Sender authenticity, metadata integrity | Hybrid signature + AEAD AD over canonical encoding | FIPS 204 / RFC 8032 + protocol design |
 | Key-substitution detection | Self-signed bundles, vault-held pins, safety numbers | Protocol design (trust model below) |
 | Forward secrecy | Ratchet key deletion, one-time prekey deletion | Signal specs |
-| Post-compromise security | DH ratchet | Signal spec — **classical only** (§5) |
+| Post-compromise security | DH ratchet + post-quantum (ML-KEM-768) ratchet | Signal specs (Double Ratchet, SPQR design) + this implementation (§2.5, §5) |
 | Transport confidentiality of metadata, cookie, client code | TLS | **Deployment configuration** (§6.1) |
 
 ## 4. Verified by automated tests
@@ -130,8 +151,11 @@ run against the real server and real `ChatClient` code paths:
   wrong version) are rejected; misdirected and replayed packets are rejected; reordering works.
 * AEAD binding is tested independently of signatures (sender re-signs altered metadata), and an
   invalid ML-KEM ciphertext is shown to fail at AEAD, not "succeed" (`test/unit/protocol.test.js`).
-* Forward secrecy and classical post-compromise security are demonstrated with device-state
-  snapshots (`session-security.test.js`).
+* Forward secrecy and post-compromise security are demonstrated with device-state snapshots
+  (`session-security.test.js`), including a model of an attacker who knows every classical secret
+  but only a stolen copy of the post-quantum state; the post-quantum ratchet's state machine
+  (long exchanges, bursts, reordering, deletion, forgery, version mixing) is tested in
+  `test/unit/pqratchet.test.js`.
 * No plaintext, password or key material in network payloads, the server store, server logs,
   trace events or exported reports.
 
@@ -139,11 +163,12 @@ run against the real server and real `ChatClient` code paths:
 1. **First contact is trust-on-first-use.** A malicious server that lies consistently from the
    very first contact can impersonate that contact until the users compare safety numbers. There is
    no key-transparency log.
-2. **Post-compromise security is classical.** The DH ratchet uses X25519 only; ML-KEM enters once
-   per session through PQXDH. A quantum attacker who obtains a full state snapshot can follow later
-   ratchet steps. Signal's SPQR / "triple ratchet" would address this; it is not implemented.
-   Forward secrecy against a *recording* quantum attacker without a state compromise does hold,
-   because the root key descends from the ML-KEM secret.
+2. **Post-quantum post-compromise security depends on the conversation continuing.** In v2
+   sessions, healing after a state compromise needs one completed ML-KEM exchange (one message each
+   way) after the compromise; until then a stolen snapshot keeps working, as with any ratchet.
+   This design is modelled on Signal's SPQR but is a new implementation with no formal analysis of
+   its own (Signal's SPQR was analysed by its designers; this variant was not). Sessions created
+   before v2 heal classically only, and are replaced on the next message sent.
 3. **First-flight exposure without a one-time prekey.** If the server has run out of (or withholds)
    one-time prekeys, a later compromise of the recipient's identity + signed prekeys, before those
    prekeys rotate out (≤ ~3 weeks), exposes the first messages of that session. This mirrors the

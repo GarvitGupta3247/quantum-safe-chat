@@ -148,6 +148,9 @@ test('N1/N2: trace events emitted by the real client contain no keys, secrets or
         ...Object.values(snapshot.identity.private),
         ...snapshot.prekeys.spk.map((k) => k.priv),
         ...Object.values(snapshot.sessions).flatMap((s) => Object.values(s.list)).flatMap((s) => [s.ratchet.rk, s.ratchet.cks, s.ratchet.ckr, s.ratchet.dhs.priv]),
+        // Post-quantum ratchet secrets: root, epoch keys and any offered decapsulation key.
+        ...Object.values(snapshot.sessions).flatMap((s) => Object.values(s.list)).flatMap((s) => (s.ratchet.pq
+          ? [s.ratchet.pq.root, ...Object.values(s.ratchet.pq.keys), s.ratchet.pq.offer?.dk] : [])),
       ].filter(Boolean);
       for (const secret of secrets) assert.ok(!text.includes(secret));
     }

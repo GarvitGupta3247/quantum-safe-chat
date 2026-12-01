@@ -131,7 +131,14 @@ test('F3/F7/N4: a malicious relay cannot relabel, re-sign, alter, misdirect or r
       'drop one signature': (p) => { delete p.sig.mldsa65; },
       're-sign with a different identity': (p) => { p.sig = hybridSign(new Uint8Array([1, 2, 3]), mallory.identity.private); },
       'extra unknown field': (p) => { p.h.admin = true; },
-      'wrong protocol version': (p) => { p.v = 2; },
+      'unknown protocol version': (p) => { p.v = 3; },
+      // Post-quantum ratchet (protocol v2): stripping it, or altering any of its fields, must fail.
+      'downgrade to v1 (strip post-quantum ratchet)': (p) => { p.v = 1; delete p.h.pqr; },
+      'alter post-quantum epoch': (p) => { p.h.pqr.e += 1; },
+      'drop post-quantum offer': (p) => { p.h.pqr.ek = null; p.h.pqr.ct = null; },
+      'alter post-quantum key or ciphertext': (p) => {
+        if (p.h.pqr.ek) p.h.pqr.ek.ek = flipLastByte(p.h.pqr.ek.ek); else p.h.pqr.ct.ct = flipLastByte(p.h.pqr.ct.ct);
+      },
     };
     const packets = Object.values(variants).map((mutate) => { const copy = structuredClone(original); mutate(copy); return copy; });
     const outcomes = await injectAndProcess(env, bob, packets);

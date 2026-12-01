@@ -18,8 +18,8 @@ Crypto Trace, a Benchmark Lab and in-app security tests.
 | Relay | Store-and-forward; ciphertext is deleted once delivered. One active device per account. |
 
 What it does **not** do: hide metadata from the server, protect against a server that serves
-malicious JavaScript, provide post-quantum *post-compromise* security, or recover forgotten
-passwords. Details in [SECURITY.md §5–7](SECURITY.md).
+malicious JavaScript, or recover forgotten passwords. Post-compromise security is post-quantum
+for v2 sessions through an SPQR-style ML-KEM ratchet (new implementation, not formally analysed). Details in [SECURITY.md §5–7](SECURITY.md).
 
 ## Requirements
 Node.js ≥ 22 (developed on 25.7) and npm. Chrome/Chromium/Edge for the optional browser test.

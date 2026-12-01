@@ -7,7 +7,7 @@ export const ALGORITHMS = Object.freeze({
   authentication: 'OPAQUE (RFC 9807, ristretto255) with Argon2id key stretching (64 MiB, t=3, p=1)',
   identity: 'Hybrid Ed25519 + ML-DSA-65 (FIPS 204) signatures; X25519 identity DH key',
   sessionSetup: 'PQXDH: X25519 + ML-KEM-768 (FIPS 203), HKDF-SHA-256',
-  messaging: 'Double Ratchet (X25519, HKDF-SHA-256, HMAC-SHA-256), AES-256-GCM',
+  messaging: 'Double Ratchet (X25519, HKDF-SHA-256, HMAC-SHA-256) + post-quantum ratchet (ML-KEM-768, after Signal SPQR), AES-256-GCM',
   keyStorage: 'Client-side vault: AES-256-GCM under a random data key wrapped by the OPAQUE export key',
 });
 

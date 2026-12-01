@@ -14,7 +14,11 @@ import {
 import { initiate, respond } from './pqxdh.js';
 import { initInitiator, initResponder, ratchetDecrypt, ratchetEncrypt } from './ratchet.js';
 
-export const PROTOCOL_VERSION = 1;
+// v2 adds the post-quantum ratchet (pqratchet.js). Every new session is v2. v1 packets are still
+// accepted for sessions created before the upgrade, so messages already queued for them decrypt;
+// a session never switches version, and the version is covered by both signatures.
+export const PROTOCOL_VERSION = 2;
+const LEGACY_VERSION = 1;
 export const MAX_TEXT_LENGTH = 2000;
 const PAD_BLOCK = 256;
 const MAX_CIPHERTEXT_BYTES = 16 * 1024;
@@ -143,13 +147,16 @@ export function setVerified(vault, peer, verified) {
 function headerFields(packet) {
   const h = packet.h;
   const pre = h.pre;
-  return [
+  const fields = [
     packet.v, h.t, h.from, h.to, h.fromFp, h.toFp, h.conv, h.id, h.ts, h.sid,
     h.dh, h.pn, h.n, h.nonce,
     pre ? identityFingerprint(pre.identity) : null,
     pre ? pre.ek : null, pre ? pre.kemCt : null, pre ? pre.spkId : null,
     pre ? pre.pqKind : null, pre ? pre.pqId : null, pre ? pre.opkId : null,
   ];
+  if (packet.v === LEGACY_VERSION) return fields; // exactly the v1 encoding
+  const q = h.pqr;
+  return [...fields, q.e, q.ek ? q.ek.t : null, q.ek ? q.ek.ek : null, q.ct ? q.ct.t : null, q.ct ? q.ct.ct : null];
 }
 
 function signaturePayload(packet) {
@@ -180,9 +187,16 @@ function b64ok(value, length) {
 // Strict schema validation; unknown, missing or oversized fields fail closed.
 export function validatePacket(packet) {
   const fail = () => { throw new ProtocolError('malformed', 'Malformed message envelope.'); };
-  if (!exactKeys(packet, ['v', 'h', 'ct', 'sig']) || packet.v !== PROTOCOL_VERSION) fail();
+  if (!exactKeys(packet, ['v', 'h', 'ct', 'sig']) || (packet.v !== PROTOCOL_VERSION && packet.v !== LEGACY_VERSION)) fail();
   const h = packet.h;
-  if (!exactKeys(h, ['t', 'from', 'to', 'fromFp', 'toFp', 'conv', 'id', 'ts', 'sid', 'dh', 'pn', 'n', 'nonce', 'pre'])) fail();
+  const headerKeys = ['t', 'from', 'to', 'fromFp', 'toFp', 'conv', 'id', 'ts', 'sid', 'dh', 'pn', 'n', 'nonce', 'pre'];
+  if (!exactKeys(h, packet.v === LEGACY_VERSION ? headerKeys : [...headerKeys, 'pqr'])) fail();
+  if (packet.v === PROTOCOL_VERSION) {
+    const q = h.pqr;
+    if (!exactKeys(q, ['e', 'ek', 'ct']) || !isInt(q.e)) fail();
+    if (q.ek !== null && (!exactKeys(q.ek, ['t', 'ek']) || !isInt(q.ek.t) || !b64ok(q.ek.ek, SIZES.kemPublic))) fail();
+    if (q.ct !== null && (!exactKeys(q.ct, ['t', 'ct']) || !isInt(q.ct.t) || !b64ok(q.ct.ct, SIZES.kemCiphertext))) fail();
+  }
   if (!['prekey', 'msg'].includes(h.t) || !validUsername(h.from) || !validUsername(h.to) || h.from === h.to) fail();
   if (!HEX64.test(h.fromFp) || !HEX64.test(h.toFp) || !HEX64.test(h.conv) || !UUID_PATTERN.test(h.id)) fail();
   if (!isInt(h.ts, Number.MAX_SAFE_INTEGER) || !isInt(h.pn) || !isInt(h.n)) fail();
@@ -231,8 +245,15 @@ function decodePayload(bytes) {
 
 // ----- Sending ----------------------------------------------------------------------------------
 
+// Sessions from before the post-quantum ratchet (no ratchet.pq) are not used for sending any more:
+// the next message starts a fresh v2 session, which the peer accepts like any new session.
+function sendableSession(peerSessions) {
+  const session = peerSessions?.active ? peerSessions.list[peerSessions.active] : null;
+  return session?.ratchet?.pq ? session : null;
+}
+
 export function needsPrekeys(vault, peer) {
-  return !vault.sessions[peer]?.active;
+  return !sendableSession(vault.sessions[peer]);
 }
 
 function verifyPeerPrekeys(prekeys, peer) {
@@ -255,7 +276,7 @@ export async function encryptEnvelope(vault, { peer, text, prekeys = null, messa
 
   const contacts = { ...vault.contacts };
   const peerSessions = structuredClone(vault.sessions[peer] ?? { active: null, list: {} });
-  let session = peerSessions.active ? peerSessions.list[peerSessions.active] : null;
+  let session = sendableSession(peerSessions);
 
   if (!session) {
     if (!prekeys) throw new ProtocolError('needs_prekeys', 'Prekeys are required to start a session.');
@@ -268,7 +289,7 @@ export async function encryptEnvelope(vault, { peer, text, prekeys = null, messa
     const sid = toBase64(randomBytes(16));
     session = {
       sid, role: 'initiator', peerFp: fp, ad: toBase64(ad), createdAt: Date.now(),
-      ratchet: initInitiator(sk, peerRatchetPublic),
+      ratchet: initInitiator(sk, peerRatchetPublic, { pq: true }),
       pre: { identity: vault.identity.bundle, ...header },
     };
     peerSessions.list[sid] = session;
@@ -341,7 +362,7 @@ export async function openEnvelope(vault, packet, { now = Date.now() } = {}) {
   }
 
   const buildAd = (sessionAd) => () => associatedData(sessionAd, packet);
-  const ratchetHeader = { dh: h.dh, pn: h.pn, n: h.n, nonce: h.nonce };
+  const ratchetHeader = { dh: h.dh, pn: h.pn, n: h.n, nonce: h.nonce, ...(packet.v === PROTOCOL_VERSION ? { pqr: h.pqr } : {}) };
   let prekeys = vault.prekeys;
   let session;
   let plaintext;
@@ -363,7 +384,7 @@ export async function openEnvelope(vault, packet, { now = Date.now() } = {}) {
       header: pre, spkPriv: spk.priv, pqPriv: pq.priv, pqPub: pq.pub, opkPriv,
     });
     const adB64 = toBase64(ad);
-    const result = await ratchetDecrypt(initResponder(sk, { pub: spk.pub, priv: spk.priv }), ratchetHeader, ciphertext, buildAd(adB64));
+    const result = await ratchetDecrypt(initResponder(sk, { pub: spk.pub, priv: spk.priv }, { pq: packet.v === PROTOCOL_VERSION }), ratchetHeader, ciphertext, buildAd(adB64));
     plaintext = result.plaintext;
     session = { sid: h.sid, role: 'responder', peerFp: h.fromFp, ad: adB64, createdAt: now, ratchet: result.state, pre: null };
     // One-time prekeys are deleted only after the first message authenticated successfully.

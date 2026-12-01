@@ -455,7 +455,7 @@ export class ChatClient {
       if (prekeys) {
         this.#trace('PQXDH session started', 'success', `X25519 DH x${prekeys.opk ? 4 : 3} + ML-KEM-768 encapsulation (${prekeys.pq.kind === 'pqopk' ? 'one-time' : 'last-resort'} prekey); signatures on prekeys verified.`);
       }
-      this.#trace('Message signed and encrypted', 'success', `Double Ratchet message key -> AES-256-GCM over ${Math.ceil(JSON.stringify({ text }).length / 256) * 256} padded bytes; header and ciphertext signed with Ed25519 + ML-DSA-65; packet ${JSON.stringify(packet).length} bytes; ${(performance.now() - started).toFixed(1)} ms.`);
+      this.#trace('Message signed and encrypted', 'success', `Double Ratchet key mixed with post-quantum ratchet epoch ${packet.h.pqr?.e ?? '-'} key -> AES-256-GCM over ${Math.ceil(JSON.stringify({ text }).length / 256) * 256} padded bytes; header and ciphertext signed with Ed25519 + ML-DSA-65; packet ${JSON.stringify(packet).length} bytes; ${(performance.now() - started).toFixed(1)} ms.`);
       // Persist the advanced ratchet before the packet leaves this device.
       await this.#save();
       this.#transmit(packet);

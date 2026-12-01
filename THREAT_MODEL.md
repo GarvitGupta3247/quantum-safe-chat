@@ -21,6 +21,6 @@ metadata about who communicates with whom; availability.
 | Other users | Cannot read others' messages, send as someone else through the relay, or obtain vaults. |
 
 ## Out of scope / not provided
-Metadata privacy (sealed sender, cover traffic), key transparency, post-quantum post-compromise
-security, multi-device sync, account recovery, formal verification, independent audit, production
+Metadata privacy (sealed sender, cover traffic), key transparency, formal analysis of the
+post-quantum ratchet (v2 implements one after Signal's SPQR), multi-device sync, account recovery, formal verification, independent audit, production
 database and horizontal scaling.
