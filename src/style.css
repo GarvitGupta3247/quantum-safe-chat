@@ -207,8 +207,13 @@
    (unread, still readable) through a signal-orange pen tip to black. */
 .about-stage {
   position: sticky; top: 0; display: flex; min-height: 100svh; flex-direction: column; align-items: center; justify-content: center;
-  gap: var(--spacing-32); padding: var(--spacing-96) var(--spacing-16); text-align: center;
+  gap: var(--spacing-24); padding: clamp(var(--spacing-64), 11svh, var(--spacing-96)) var(--spacing-16); text-align: center;
 }
+/* The paragraph must fit the held screen on short laptops too: its size is capped by the
+   viewport height (about 8–10 lines' worth), never just by width. */
+.about-text { font-size: min(var(--text-32), calc((100svh - 15rem) / 10)); }
+@media (width >= 48rem) { .about-text { font-size: min(var(--text-52), calc((100svh - 15rem) / 9)); } }
+@media (width >= 62rem) { .about-text { font-size: min(var(--text-64), calc((100svh - 15rem) / 8.4)); } }
 .about-copy { position: relative; width: 100%; max-width: 62rem; }
 .about-word { display: inline-block; white-space: nowrap; }
 .about-char { display: inline-block; color: var(--color-ember-ink); transform-origin: center; }
@@ -232,7 +237,10 @@
 .marquee[data-speed="slow"] .marquee-track { animation-duration: 60s; }
 .marquee-half { display: flex; flex-shrink: 0; align-items: center; }
 /* Algorithm slides: one illustration each, coloured from the slide's tone. */
+.showcase-stage { position: sticky; top: 0; display: flex; min-height: 100svh; flex-direction: column; justify-content: center; }
 .algo-slide { position: relative; aspect-ratio: 1; overflow: hidden; }
+/* Tiles may not be taller than the held screen leaves room for. */
+.algo-slide { max-width: calc(100svh - 10rem); }
 .algo-art { position: absolute; inset: 14% 8% 10%; width: 84%; height: 76%; }
 .algo-short { position: absolute; top: var(--spacing-20); left: var(--spacing-32); }
 .algo-name { position: absolute; bottom: var(--spacing-20); left: var(--spacing-20); }

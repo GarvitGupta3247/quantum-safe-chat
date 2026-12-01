@@ -126,7 +126,7 @@ function aboutMarkup() {
       <div class="about-stage">
         <p class="${eyebrow}">${esc(about.eyebrow)}</p>
         <div class="about-copy">
-          <p class="about-text font-headline text-32 leading-105 md:text-52 lg:text-64"><span class="sr-only">${esc(about.text)}</span><span aria-hidden="true">${words}</span></p>
+          <p class="about-text font-headline leading-105"><span class="sr-only">${esc(about.text)}</span><span aria-hidden="true">${words}</span></p>
           <ul class="about-pills" aria-label="In short">
             ${about.pills.map((pill, i) => `<li class="about-pill rounded-pill bg-signal-orange px-24 py-12 text-14 font-medium leading-120 text-ink-black" data-pill="${i}">${esc(pill)}</li>`).join('')}
           </ul>
@@ -147,7 +147,9 @@ function showcaseMarkup() {
       <span class="algo-short font-display text-52 font-bold uppercase leading-80" data-slide-label>${esc(algo.short)}</span>
       <span class="algo-name text-14 font-medium uppercase leading-120">${esc(algo.name)}</span>
     </div>`).join('');
-  return `<section aria-label="The algorithms inside" class="bg-cream py-96 lg:py-160">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow', driven: true })}</section>`;
+  // The section also holds the page still while you scroll through it: the scroll moves the strip
+  // sideways instead, then lets go once every tile has passed (data-pin; height set by script).
+  return `<section aria-label="The algorithms inside" class="bg-cream"><div class="showcase-pin" data-showcase-pin><div class="showcase-stage">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow', driven: true })}</div></div></section>`;
 }
 
 // The hover brush: a zigzag stroke that, drawn wide, paints the whole 400x500 card.
@@ -434,7 +436,7 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
     const tilt = chars.map(() => Math.round((Math.random() * 8 - 4) * 10) / 10);
     const SPAN = 85;      // timeline units over which letters start
     const LIFE = 7;       // units each letter spends lit (3.5 up, 3.5 down)
-    const END = 102;      // last pill finishes here
+    const END = 116;      // last pill lands at 102; the rest is a short hold on the finished text
     const PILLS = [35, 72, 96];
     if (reduced) {
       aboutBox.dataset.static = 'true';
@@ -611,19 +613,35 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
   // Marquees marked data-scroll-marquee move only with the page: scrolling down drifts them left,
   // scrolling up drifts them back. Slides swell slightly away from the centre (the original's 0.95
   // to 1 scale) and their short labels slide a touch against the strip.
+  // Inside a pinned section (data-showcase-pin) the strip instead travels exactly one full set of
+  // tiles over the length of the pin, so scrolling down slides it left, one to one.
   const drivenMarquees = [...root.querySelectorAll('[data-scroll-marquee]')].map((el) => ({
     el, track: el.querySelector('.marquee-track'), half: el.querySelector('.marquee-half'),
     slides: [...el.querySelectorAll('[data-slide]')], factor: el.dataset.speed === 'slow' ? 0.5 : 0.8,
+    pin: el.closest('[data-showcase-pin]'),
   }));
   if (!reduced) {
     drivenMarquees.forEach((m) => { m.el.dataset.driven = 'true'; });
+    const sizePins = () => drivenMarquees.forEach((m) => {
+      if (m.pin) m.pin.style.height = `calc(100svh + ${Math.round(m.half.offsetWidth * 0.85)}px)`;
+    });
+    sizePins();
+    const pinResize = new ResizeObserver(sizePins);
+    drivenMarquees.forEach((m) => { if (m.pin) pinResize.observe(m.half); });
+    cleanups.push(() => pinResize.disconnect());
     updaters.push(() => {
       for (const m of drivenMarquees) {
         const width = m.half.offsetWidth;
         if (!width) continue;
         const box = m.el.getBoundingClientRect();
         if (box.bottom < -200 || box.top > window.innerHeight + 200) continue;
-        const x = -((window.scrollY * m.factor) % width);
+        let x;
+        if (m.pin) {
+          const rect = m.pin.getBoundingClientRect();
+          const span = rect.height - window.innerHeight;
+          const p = span > 0 ? clamp01(-rect.top / span) : 0;
+          x = -p * width * 0.85;
+        } else x = -((window.scrollY * m.factor) % width);
         m.track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
         const mid = box.left + box.width / 2;
         for (const slide of m.slides) {
