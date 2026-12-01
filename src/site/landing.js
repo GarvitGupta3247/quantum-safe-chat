@@ -137,15 +137,17 @@ function aboutMarkup() {
 }
 
 function showcaseMarkup() {
-  // Each algorithm gets its own illustration under its short label. The strip moves only when you
-  // scroll (down drifts left, up drifts right) and the label slides a little against it.
+  // Like the original's showcase strip: square picture tiles packed almost edge to edge (4px apart),
+  // 12px corners, lots of air above and below. Each tile is its algorithm's illustration, with the
+  // short label in the corner sliding gently against the strip and the full name along the bottom.
+  // The strip moves only when you scroll.
   const slides = algorithms.map((algo, i) => `
-    <div class="slide algo-slide flex aspect-4/5 flex-col justify-between overflow-hidden rounded-slide p-24 ${TONE[algo.tone]}" data-tone="${algo.tone}" data-slide>
-      <span class="algo-short font-display text-64 font-bold uppercase leading-80" data-slide-label>${esc(algo.short)}</span>
+    <div class="slide algo-slide rounded-slide ${TONE[algo.tone]}" data-tone="${algo.tone}" data-slide>
       <svg viewBox="0 0 400 360" class="feature-art algo-art" aria-hidden="true"><g class="algo-palette">${algoArt[i]()}</g></svg>
-      <span class="text-18 font-medium uppercase leading-120">${esc(algo.name)}</span>
+      <span class="algo-short font-display text-52 font-bold uppercase leading-80" data-slide-label>${esc(algo.short)}</span>
+      <span class="algo-name text-14 font-medium uppercase leading-120">${esc(algo.name)}</span>
     </div>`).join('');
-  return `<section aria-label="The algorithms inside" class="bg-cream pb-96 lg:pb-160">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow', driven: true })}</section>`;
+  return `<section aria-label="The algorithms inside" class="bg-cream py-96 lg:py-160">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow', driven: true })}</section>`;
 }
 
 // The hover brush: a zigzag stroke that, drawn wide, paints the whole 400x500 card.
@@ -629,7 +631,7 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
           const off = (r.left + r.width / 2 - mid) / (box.width * 0.45);
           slide.style.scale = (0.95 + 0.05 * Math.min(1, Math.abs(off))).toFixed(3);
           const label = slide.querySelector('[data-slide-label]');
-          if (label) label.style.transform = `translateX(${(-off * 24).toFixed(1)}px)`;
+          if (label) label.style.transform = `translateX(${(-off * 12).toFixed(1)}px)`;
         }
       }
     });

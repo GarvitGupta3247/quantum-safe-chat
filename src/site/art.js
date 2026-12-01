@@ -228,7 +228,7 @@ export const algoArt = [
       <path class="a-fill a-line" d="M200 110 H 280 a 70 70 0 0 1 0 140 H 200 Z"/>
       ${key('translate(120 180)', 'a-paper', 0.62)}
     </g>
-    <path class="a-line" d="M60 320 h 40 M 300 40 h 40 M 320 60 v -40" />`,
+    <path class="a-line" d="M300 40 h 40 M 320 60 v -40" />`,
   // ML-DSA-65: a signature squiggle over a lattice, stamped with a seal.
   () => {
     const dots = [];
