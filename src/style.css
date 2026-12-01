@@ -371,17 +371,34 @@ html.intro-lock { overflow: hidden; }
 .intro-keyhole { transform-box: fill-box; transform-origin: center; }
 .intro-letter { display: inline-block; }
 
-.faq-plus { position: relative; flex-shrink: 0; width: var(--spacing-16); height: var(--spacing-16); transition: transform 200ms var(--ease-out); }
-.faq-plus::before, .faq-plus::after { content: ""; position: absolute; inset: 50% 0 auto; height: 1.6px; margin-top: -0.8px; background-color: var(--color-ink-black); }
-.faq-plus::after { transform: rotate(90deg); }
-.faq-plus[data-open="true"] { transform: rotate(45deg); }
+/* FAQ: questions are sand bubbles; the open one hugs its text with an orange hairline. */
+.faq-question {
+  width: 100%; padding: var(--spacing-20) var(--spacing-24); border: 0.8px solid transparent;
+}
+.faq-question[aria-expanded="true"] { width: fit-content; max-width: 100%; border-color: var(--color-signal-orange); }
+.faq-question:focus-visible { outline: 2px solid var(--color-signal-orange); outline-offset: 3px; }
+/* The answer is a reply: a cream bubble pushed right, with the round QuantumSafe avatar beside it. */
 .faq-answer {
-  display: none; opacity: 0; transform: translateY(calc(var(--spacing-8) * -1)); transform-origin: top right;
+  display: none; align-items: flex-end; gap: var(--spacing-12); padding-left: var(--spacing-24);
+  opacity: 0; transform: translateY(calc(var(--spacing-8) * -1)); transform-origin: top right;
   transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out), display 150ms allow-discrete;
 }
 .faq-answer[data-open="true"] {
-  display: block; opacity: 1; transform: none; transition-duration: 220ms;
+  display: flex; opacity: 1; transform: none; transition-duration: 220ms;
   @starting-style { opacity: 0; transform: translateY(calc(var(--spacing-8) * -1)); }
+}
+.faq-bubble { flex: 1; padding: var(--spacing-24); }
+.faq-avatar {
+  display: grid; flex-shrink: 0; place-items: center; width: var(--spacing-48); height: var(--spacing-48);
+  border-radius: var(--radius-circle); background-color: var(--color-signal-orange); color: var(--color-ink-black);
+}
+.faq-art { width: 100%; max-width: 36rem; height: auto; overflow: visible; }
+.faq-art .a-line { stroke-width: 6; }
+.faq-z { font-family: var(--font-display); font-weight: 700; }
+@media (width >= 48rem) {
+  .faq-question { padding-inline: var(--spacing-32); }
+  .faq-answer { padding-left: 24%; }
+  .faq-bubble { padding: var(--spacing-24) var(--spacing-64) var(--spacing-24) var(--spacing-32); }
 }
 
 /* Development-cycle ribbon: fill scaled by scroll; markers light when the tip reaches them. */

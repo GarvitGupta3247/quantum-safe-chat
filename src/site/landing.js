@@ -4,7 +4,7 @@
 // CSP note: no style attributes. Stagger delays are literal Tailwind classes ([--d:120ms]) so
 // Tailwind can see them; scroll-linked values are written through the CSSOM.
 import { about, algorithms, cycle, faq, features, footer, hero, how, intro, nav, site } from './content.js';
-import { art, heroScene } from './art.js';
+import { art, faqArt, heroScene } from './art.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -214,18 +214,27 @@ function cycleMarkup() {
 }
 
 function faqMarkup() {
+  // Like the original: heading and a sleepy illustration on the left; on the right, questions as
+  // full-width sand bubbles. The open one shrinks to its text with an orange outline, and the answer
+  // comes back as a reply bubble from the QuantumSafe avatar, like a chat.
   return `
   <section id="faq" class="bg-cream ${pad}">
-    <div class="grid gap-48 lg:grid-cols-2 lg:gap-64">
-      <div data-reveal class="flex flex-col gap-16">
-        ${eyebrowEl(faq.eyebrow)}
-        <h2 class="font-display text-52 font-bold uppercase leading-85 md:text-100">${maskLines(faq.heading)}</h2>
+    <div class="grid gap-48 lg:grid-cols-12 lg:gap-24">
+      <div data-reveal class="flex flex-col gap-24 lg:col-span-5 lg:justify-between">
+        <div class="flex flex-col gap-24">
+          ${eyebrowEl(faq.eyebrow)}
+          <h2 class="font-headline text-52 uppercase leading-85 text-ink-black md:text-80">${maskLines(faq.heading)}</h2>
+        </div>
+        <svg viewBox="0 0 600 420" class="fade-up feature-art faq-art ${D[200]}" aria-hidden="true"><g class="art-base">${faqArt()}</g></svg>
       </div>
-      <div data-reveal><div class="fade-up ${D[120]}"><ul class="flex flex-col gap-16">
+      <div data-reveal class="lg:col-span-7"><div class="fade-up ${D[120]}"><ul class="flex flex-col gap-12">
         ${faq.items.map((item, i) => `
-        <li class="flex flex-col gap-8">
-          <button id="faq-q-${i}" type="button" aria-expanded="${i === 0}" aria-controls="faq-a-${i}" data-faq="${i}" class="faq-question flex items-center justify-between gap-16 rounded-bubble-q hairline border-signal-orange bg-sand px-24 py-20 text-left text-18 font-medium leading-140 text-ink-black md:px-32"><span>${esc(item.q)}</span><span class="faq-plus" data-open="${i === 0}" aria-hidden="true"></span></button>
-          <div id="faq-a-${i}" role="region" aria-labelledby="faq-q-${i}" data-open="${i === 0}" class="faq-answer ml-24 rounded-bubble-a hairline border-hairline-black bg-cream p-24 text-18 leading-132 text-ink-black md:ml-64 md:px-32">${esc(item.a)}</div>
+        <li class="flex flex-col gap-12">
+          <button id="faq-q-${i}" type="button" aria-expanded="${i === 0}" aria-controls="faq-a-${i}" data-faq="${i}" class="faq-question rounded-bubble-q bg-sand text-left text-18 font-medium leading-140 text-ink-black">${esc(item.q)}</button>
+          <div id="faq-a-${i}" role="region" aria-labelledby="faq-q-${i}" data-open="${i === 0}" class="faq-answer">
+            <p class="faq-bubble rounded-bubble-a hairline border-hairline-black bg-cream text-18 leading-140 text-ink-black">${esc(item.a)}</p>
+            <span class="faq-avatar font-headline text-18 leading-100" aria-hidden="true">QS</span>
+          </div>
         </li>`).join('')}
       </ul></div></div>
     </div>
@@ -481,7 +490,6 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
     questions.forEach((other) => {
       const open = opening && other === button;
       other.setAttribute('aria-expanded', String(open));
-      other.querySelector('.faq-plus').dataset.open = String(open);
       root.querySelector(`#${other.getAttribute('aria-controls')}`).dataset.open = String(open);
     });
   }));

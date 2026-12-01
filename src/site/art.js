@@ -171,3 +171,27 @@ export function heroScene() {
       </g>
     </g>`;
 }
+
+// ---------------------------------------------------------------------------------------------
+// FAQ illustration (600×420): a bubble character asleep on a pillow ("ask away, I'll wait"), with a
+// big orange arrow pointing across at the questions, drawn with an ink drop-shadow like the
+// original's sleeping cat.
+export function faqArt() {
+  const arrow = 'M0 0 H 70 V 120 H 120 L 35 220 L -50 120 H 0 Z';
+  return `
+    <path class="a-line" d="M20 396 C 140 380, 300 404, 580 386"/>
+    <rect class="a-paper a-line" x="40" y="250" width="190" height="96" rx="44" transform="rotate(-6 135 298)"/>
+    <path class="a-paper a-line" d="${bubbleBody(120, 214, 330, 170)}"/>
+    <path class="a-line" d="M196 286 q 16 12 32 0 M 258 286 q 16 12 32 0"/>
+    <path class="a-line" d="M232 326 q 12 -8 24 0"/>
+    <path class="a-line" d="M310 384 C 330 330, 400 330, 420 384"/>
+    <g class="a-ink">
+      <text class="faq-z" x="236" y="190" font-size="40">Z</text>
+      <text class="faq-z" x="270" y="146" font-size="54">Z</text>
+      <text class="faq-z" x="316" y="92" font-size="70">Z</text>
+    </g>
+    <g transform="translate(420 34) rotate(-38)">
+      <path class="a-ink" d="${arrow}" transform="translate(12 12)"/>
+      <path class="a-fill a-line" d="${arrow}"/>
+    </g>`;
+}
