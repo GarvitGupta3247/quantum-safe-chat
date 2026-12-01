@@ -65,7 +65,8 @@ export const how = {
   ],
 };
 
-// Seven stages from late September to late November 2026, 10–11 days apart.
+// Seven stages from late September to late November 2026, 10–11 days apart. Shown like the
+// original's testimonials: a deck of cards on an orange panel, dealt off one by one as you scroll.
 export const cycle = {
   eyebrow: 'Development cycle',
   heading: ['From idea', 'to v0.6'],

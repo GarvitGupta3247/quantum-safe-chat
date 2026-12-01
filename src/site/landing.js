@@ -191,29 +191,38 @@ function howMarkup() {
 }
 
 function cycleMarkup() {
+  const n = cycle.stages.length;
   return `
-  <section id="timeline" aria-labelledby="cycle-heading" class="bg-cream ${pad}">
-    <div data-reveal class="mb-64 flex flex-col gap-16 lg:mb-96 lg:items-center lg:text-center">
-      ${eyebrowEl(cycle.eyebrow)}
-      <h2 id="cycle-heading" class="font-headline text-52 uppercase leading-85 md:text-100">${maskLines(cycle.heading)}</h2>
-      <p class="fade-up text-18 font-medium leading-140 text-ember-ink ${D[200]}">${esc(cycle.range)}</p>
+  <section id="timeline" aria-labelledby="cycle-heading" class="bg-cream">
+    <div data-reveal class="grid gap-16 px-16 pt-96 pb-48 md:px-24 lg:grid-cols-12 lg:gap-24 lg:px-20 lg:pt-160 lg:pb-64">
+      <div class="lg:col-span-3">${eyebrowEl(cycle.eyebrow)}</div>
+      <div class="flex flex-col items-start gap-24 lg:col-span-9">
+        <h2 id="cycle-heading" class="font-headline text-52 uppercase leading-85 text-ink-black md:text-100">${maskLines(cycle.heading)}</h2>
+        <p class="fade-up rounded-pill bg-ink-black px-16 py-8 text-14 font-medium leading-120 text-off-white ${D[200]}">${esc(cycle.range)}</p>
+      </div>
     </div>
-    <div data-timeline class="relative">
-      <div data-rail class="absolute left-12 w-8 overflow-hidden rounded-pill bg-sand lg:left-1/2 lg:-translate-x-1/2" aria-hidden="true"><div data-fill class="timeline-fill size-full rounded-pill bg-signal-orange"></div></div>
-      <ol class="relative flex flex-col gap-64 lg:gap-32">
-        ${cycle.stages.map((stage, i) => {
-          const right = i % 2 === 1;
-          return `
-        <li data-reveal data-stage data-reached="false" class="relative pl-48 lg:w-1/2 ${right ? 'lg:ml-auto lg:pl-64' : 'lg:pl-0 lg:pr-64 lg:text-right'}">
-          <span class="timeline-dot absolute left-0 top-0 ${right ? 'lg:-translate-x-1/2' : 'lg:left-auto lg:right-0 lg:translate-x-1/2'}" aria-hidden="true">${i + 1}</span>
-          <div class="fade-up flex flex-col items-start gap-12 ${right ? '' : 'lg:items-end'} ${D[60]}">
-            <time datetime="${stage.date}" class="rounded-pill bg-ink-black px-16 py-8 text-14 font-medium leading-120 text-off-white">${esc(stage.label)}</time>
-            <h3 class="font-headline text-32 uppercase leading-95 text-ember-ink md:text-52"><span class="sr-only">Stage ${i + 1}: </span>${esc(stage.title)}</h3>
-            <p class="w-full text-18 leading-140 text-ink-black md:w-3/4 lg:w-full">${esc(stage.text)}</p>
+    <div class="deck-scroller" data-deck>
+      <div class="deck-stage">
+        <div class="deck-panel">
+          <ol class="deck-cards">
+            ${cycle.stages.map((stage, i) => `
+            <li class="deck-card" data-card>
+              <h3 class="deck-title font-headline uppercase leading-95 text-ember-ink"><span class="sr-only">Stage ${i + 1} of ${n}: </span>${esc(stage.title)}</h3>
+              <div class="deck-body">
+                <div class="deck-who">
+                  <span class="deck-badge font-display font-bold" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
+                  <time datetime="${stage.date}" class="text-18 font-bold leading-120 text-ember-ink">${esc(stage.label)} 2026</time>
+                  <span class="text-12 leading-120 text-ink-black" aria-hidden="true">Stage ${i + 1} of ${n}</span>
+                </div>
+                <p class="deck-text text-18 leading-140 text-ember-ink md:text-24 md:leading-132">${esc(stage.text)}</p>
+              </div>
+            </li>`).join('')}
+          </ol>
+          <div class="deck-ticks" role="group" aria-label="Jump to a stage">
+            ${cycle.stages.map((stage, i) => `<button type="button" class="deck-tick" data-tick="${i}" data-active="${i === 0}" aria-label="Stage ${i + 1}: ${esc(stage.title)}"></button>`).join('')}
           </div>
-        </li>`;
-        }).join('')}
-      </ol>
+        </div>
+      </div>
     </div>
   </section>`;
 }
@@ -424,37 +433,53 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
     });
   }
 
-  // Development-cycle ribbon: rail spans first to last marker; fill and markers follow scroll.
-  const timeline = root.querySelector('[data-timeline]');
-  if (timeline) {
-    const rail = timeline.querySelector('[data-rail]');
-    const fill = timeline.querySelector('[data-fill]');
-    const stages = [...timeline.querySelectorAll('[data-stage]')];
-    let centres = [];
-    const update = () => {
-      if (!centres.length) return;
-      const length = centres[centres.length - 1] - centres[0];
-      const tip = reduced ? length : window.innerHeight * 0.6 - (timeline.getBoundingClientRect().top + centres[0]);
-      fill.style.transform = `scaleY(${Math.min(1, Math.max(0, tip / length))})`;
-      stages.forEach((stage, i) => {
-        const reached = String(tip >= centres[i] - centres[0] - 1);
-        if (stage.dataset.reached !== reached) stage.dataset.reached = reached;
+  // Development-cycle deck: the panel sticks while you scroll through it and the top card is dealt
+  // off for each stage; the white ticks on the right track (and jump to) the current stage.
+  const deck = root.querySelector('[data-deck]');
+  if (deck) {
+    const cardsInDeck = [...deck.querySelectorAll('[data-card]')];
+    const ticks = [...deck.querySelectorAll('[data-tick]')];
+    const n = cardsInDeck.length;
+    const STEP = 55; // svh of scrolling per card
+    let last = -1;
+    if (reduced) deck.dataset.static = 'true';
+    else {
+      deck.style.height = `calc(100svh + ${(n - 1) * STEP}svh)`;
+      const progress = () => {
+        const rect = deck.getBoundingClientRect();
+        const span = rect.height - window.innerHeight;
+        return span > 0 ? Math.min(1, Math.max(0, -rect.top / span)) * (n - 1) : 0;
+      };
+      updaters.push(() => {
+        const p = Math.round(progress() * 1000) / 1000;
+        if (p === last) return;
+        last = p;
+        cardsInDeck.forEach((card, i) => {
+          const d = i - p;
+          let transform;
+          let opacity = 1;
+          if (d <= -1) { transform = 'translate(-30%, -130%) rotate(-16deg)'; opacity = 0; }
+          else if (d < 0) { const t = -d; transform = `translate(${-30 * t}%, ${-130 * t}%) rotate(${-16 * t}deg)`; opacity = 1 - t * t; }
+          else {
+            const depth = Math.min(d, 3);
+            const side = i % 2 ? 1 : -1;
+            transform = `translateY(${depth * 14}px) rotate(${side * depth * 3.5}deg) scale(${1 - depth * 0.03})`;
+            if (d > 3.5) opacity = 0;
+          }
+          card.style.transform = transform;
+          card.style.opacity = String(opacity);
+          card.style.zIndex = String(100 - i);
+          card.dataset.front = String(d > -0.5 && d <= 0.5);
+        });
+        const active = Math.round(p);
+        ticks.forEach((tick, i) => { tick.dataset.active = String(i === active); });
       });
-    };
-    const layout = () => {
-      const top = timeline.getBoundingClientRect().top;
-      centres = stages.map((stage) => {
-        const dot = stage.querySelector('.timeline-dot').getBoundingClientRect();
-        return dot.top + dot.height / 2 - top;
-      });
-      rail.style.top = `${centres[0]}px`;
-      rail.style.height = `${centres[centres.length - 1] - centres[0]}px`;
-      update();
-    };
-    const resize = new ResizeObserver(layout);
-    resize.observe(timeline);
-    cleanups.push(() => resize.disconnect());
-    updaters.push(update);
+      ticks.forEach((tick, i) => tick.addEventListener('click', () => {
+        const top = deck.getBoundingClientRect().top + window.scrollY;
+        const span = deck.offsetHeight - window.innerHeight;
+        window.scrollTo({ top: top + (span * i) / (n - 1), behavior: 'smooth' });
+      }));
+    }
   }
 
   let frame = 0;

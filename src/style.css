@@ -421,18 +421,45 @@ html.intro-lock { overflow: hidden; }
   .faq-bubble { padding: var(--spacing-24) var(--spacing-64) var(--spacing-24) var(--spacing-32); }
 }
 
-/* Development-cycle ribbon: fill scaled by scroll; markers light when the tip reaches them. */
-.timeline-fill { transform-origin: top; }
-.timeline-dot {
-  display: grid; place-items: center; width: var(--spacing-32); height: var(--spacing-32);
-  border-radius: var(--radius-circle); border: 1.6px solid var(--color-signal-orange);
-  background-color: var(--color-signal-orange); color: var(--color-ink-black);
-  font-size: var(--text-14); font-weight: 500; line-height: 1;
-  transition: background-color 200ms ease, color 200ms ease, scale 200ms var(--ease-out);
+/* Development-cycle deck (the original's testimonials): a sticky orange panel with a stack of
+   tilted cards dealt off by scroll, and white ticks on the right as the progress ribbon. */
+.deck-stage { position: sticky; top: 0; height: 100svh; padding: var(--spacing-16); }
+.deck-panel { position: relative; height: 100%; overflow: hidden; border-radius: var(--radius-card); background-color: var(--color-signal-orange); }
+.deck-cards { position: absolute; inset: 0; display: grid; place-items: center; }
+.deck-card {
+  grid-area: 1 / 1; display: flex; flex-direction: column; gap: var(--spacing-32);
+  width: min(52rem, calc(100% - var(--spacing-64))); padding: var(--spacing-24);
+  border-radius: var(--radius-card); background-color: var(--color-off-white); transform-origin: 50% 60%;
 }
-@media (scripting: enabled) {
-  [data-reached="false"] .timeline-dot { background-color: var(--color-cream); color: var(--color-ember-ink); scale: 0.85; }
+.deck-title { font-size: var(--text-52); }
+/* Cards further down the deck are blank backs, like the original's; text fades in as a card reaches the top. */
+.deck-card > * { transition: opacity 200ms ease; }
+.deck-card[data-front="false"] > * { opacity: 0; }
+.deck-body { display: flex; flex-direction: column; gap: var(--spacing-24); }
+.deck-who { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-8); }
+.deck-badge {
+  display: grid; place-items: center; width: var(--spacing-64); height: var(--spacing-64); margin-bottom: var(--spacing-8);
+  border-radius: var(--radius-circle); background-color: var(--color-signal-orange); color: var(--color-ink-black); font-size: var(--text-24);
 }
+/* Phones: ticks in a row along the bottom of the panel; from tablet up, a column on the right like the original. */
+.deck-ticks { position: absolute; bottom: var(--spacing-24); left: 50%; display: flex; align-items: center; gap: var(--spacing-12); translate: -50% 0; }
+.deck-tick { position: relative; width: var(--spacing-12); height: 2px; border-radius: var(--radius-pill); background-color: var(--color-off-white); opacity: 0.6; transition: width 200ms var(--ease-out), opacity 200ms ease; }
+.deck-tick::after { content: ""; position: absolute; inset: calc(var(--spacing-8) * -1) calc(var(--spacing-8) * -1); }
+.deck-tick[data-active="true"] { width: var(--spacing-32); opacity: 1; }
+.deck-tick:focus-visible { outline: 2px solid var(--color-ink-black); outline-offset: 4px; }
+@media (width >= 48rem) {
+  .deck-stage { padding: var(--spacing-20); }
+  .deck-card { min-height: 28rem; padding: var(--spacing-40); }
+  .deck-title { font-size: var(--text-64); }
+  .deck-body { flex-direction: row; gap: var(--spacing-32); }
+  .deck-who { flex-shrink: 0; align-items: center; width: 10rem; text-align: center; }
+  .deck-badge { width: 7.5rem; height: 7.5rem; font-size: var(--text-52); }
+  .deck-ticks { top: 50%; right: var(--spacing-48); bottom: auto; left: auto; flex-direction: column; align-items: flex-end; gap: var(--spacing-8); translate: 0 -50%; }
+}
+/* Reduced motion: no pinning or dealing; the cards sit in a plain column on the orange panel. */
+[data-static="true"] .deck-stage { position: static; height: auto; }
+[data-static="true"] .deck-cards { position: static; display: flex; flex-direction: column; align-items: center; gap: var(--spacing-16); padding: var(--spacing-32) 0; }
+[data-static="true"] .deck-ticks { display: none; }
 
 /* ==========================================================================================
    App: sign-in, chat and the research pages, in the same paper world. Flat surfaces (no
