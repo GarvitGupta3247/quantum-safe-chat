@@ -227,7 +227,7 @@ A single hot accent on paper-warm neutrals, with black doing the structural work
 ### Named Rules
 **The One Hot Colour Rule.** Orange is the only chromatic colour. Everything else is a warm neutral or black.
 
-**The Ink Split Rule.** Signal orange fills and strokes; ember ink writes. Text on light surfaces is ember ink or black, and text on orange is black. Cream and off-white never sit on orange as text (2.8–3.1:1). The one exception is the giant footer "TWO 26" logotype, which as a logo is exempt from contrast requirements.
+**The Ink Split Rule.** Signal orange fills and strokes; ember ink writes. Text on light surfaces is ember ink or black, and text on orange is black. Cream and off-white never sit on orange as text (2.8–3.1:1). The one exception is the giant footer "TWO 26" logotype, which as a logo is exempt from contrast requirements. QuantumSafe adds a second, by the owner's choice: the hero headline is signal orange like the original site (2.63:1 on hero blush, below the 3:1 WCAG minimum for large text). It is the only text that breaks this rule.
 
 **The Readable Reveal Rule.** Scroll-revealed text moves from ember ink (4.98:1) to black (18.4:1). Every frame of the reveal is readable; the effect is a colour shift, not a fade from near-invisible.
 

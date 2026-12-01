@@ -75,7 +75,7 @@ function heroMarkup() {
       <svg class="draw-in hero-loop pointer-events-none absolute -left-48 top-1/3 w-1/3 md:w-1/6 ${D[200]}" viewBox="0 0 220 520" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M-40 30 C 120 20, 200 150, 150 250 C 110 330, 10 320, 30 250 C 50 180, 200 200, 190 330 C 180 440, 80 500, -40 500"/></svg>
       <svg class="draw-in hero-loop pointer-events-none absolute -right-48 top-1/12 w-1/3 md:w-1/5 ${D[320]}" viewBox="0 0 300 420" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M340 40 C 180 10, 60 90, 70 200 C 80 300, 220 330, 250 240 C 280 150, 160 110, 110 190 C 60 270, 130 390, 340 400"/></svg>
       <div class="relative z-10 mx-auto w-full px-16 lg:w-11/12">
-        <h1 class="text-center font-display text-52 font-bold uppercase leading-80 text-ember-ink md:text-80 lg:text-100">${maskLines(hero.lines)}</h1>
+        <h1 class="text-center font-display text-52 font-bold uppercase leading-80 text-signal-orange md:text-80 lg:text-100">${maskLines(hero.lines)}</h1>
         <ul class="mt-24 flex flex-wrap justify-center gap-8 md:mt-0" aria-label="About QuantumSafe Chat">
           ${hero.pills.map((pill, i) => `<li class="pop rounded-pill bg-ink-black px-24 py-8 text-14 font-medium leading-120 text-blush ${place[i]} ${D[delays[i]]}">${esc(pill)}</li>`).join('')}
         </ul>
