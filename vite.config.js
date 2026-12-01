@@ -10,6 +10,9 @@ const https = lanHttps
   ? {
       key: readFileSync(resolve(process.env.LAN_TLS_KEY || 'certs/lan-key.pem')),
       cert: readFileSync(resolve(process.env.LAN_TLS_CERT || 'certs/lan-cert.pem')),
+      // Same post-quantum TLS settings as the server (server/app.js PQ_TLS_GROUPS).
+      minVersion: 'TLSv1.3',
+      ecdhCurve: 'X25519MLKEM768:X25519:P-256',
     }
   : undefined;
 

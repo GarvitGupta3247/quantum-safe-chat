@@ -45,8 +45,11 @@ is allowed), create two accounts, select the other user, and send a message. The
 ## Tests
 
 ```bash
-npm test               # 47 unit, integration and attack-regression tests against the real server
+npm test               # 64 unit, integration, attack-regression and NIST ACVP tests against the real server
 npm run build && npm run test:browser   # 9-step end-to-end test in a real headless Chrome
+npm run test:browser:tls                # the same over post-quantum HTTPS (X25519MLKEM768), checked from Chrome
+npm run test:acvp      # only the NIST known-answer tests for ML-KEM-768 and ML-DSA-65
+npm run cert:local && npm run start:tls # serve locally over HTTPS with post-quantum TLS (needs openssl)
 ```
 
 `npm test` starts real server instances on random ports with temporary data directories, drives

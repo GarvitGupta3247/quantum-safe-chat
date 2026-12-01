@@ -1,5 +1,6 @@
 import express from 'express';
 import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rename, unlink, writeFile } from 'node:fs/promises';
@@ -55,6 +56,21 @@ export const CONTENT_SECURITY_POLICY = [
   "form-action 'self'",
   "frame-ancestors 'none'",
 ].join('; ');
+
+// Post-quantum TLS. Application-level ML-KEM protects message contents, but TLS still carries the
+// session cookie, metadata, vault ciphertext and the app's own code; a recording attacker who can
+// later break X25519/P-256 could open all of that. X25519MLKEM768 is the hybrid key exchange from
+// the IETF TLS working group's draft-ietf-tls-ecdhe-mlkem, already the default in current Chrome,
+// Firefox and Cloudflare; it needs OpenSSL >= 3.5 (Node >= 24 bundles it). Listed first, so every
+// client that supports it gets it; X25519 and P-256 remain as classical fallbacks unless
+// `pqOnly` is set. TLS 1.3 only.
+export const PQ_TLS_GROUPS = 'X25519MLKEM768:X25519:P-256';
+export const PQ_ONLY_TLS_GROUPS = 'X25519MLKEM768';
+
+export function tlsServerOptions({ key, cert, pqOnly = false }) {
+  if (!key || !cert) throw new Error('TLS needs both a private key and a certificate.');
+  return { key, cert, minVersion: 'TLSv1.3', ecdhCurve: pqOnly ? PQ_ONLY_TLS_GROUPS : PQ_TLS_GROUPS };
+}
 
 function emptyStore() {
   return { format: 4, users: Object.create(null), queue: [], legacyMessages: [], accepted: Object.create(null) };
@@ -148,7 +164,10 @@ export async function createServer({
   sessionTtlMs = SESSION_TTL_MS,
   distDir = null,
   log = console,
+  // { key, cert, pqOnly } to serve HTTPS/WSS directly with post-quantum TLS (see tlsServerOptions).
+  tls = null,
 } = {}) {
+  const secureTransport = Boolean(tls);
   await opaque.ready;
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const vaultDir = join(dataDir, 'vaults');
@@ -294,7 +313,7 @@ export async function createServer({
   }
 
   function cookie(res, token, maxAgeSeconds) {
-    const secure = production ? '; Secure' : '';
+    const secure = production || secureTransport ? '; Secure' : '';
     res.append('Set-Cookie', `qsc_session=${encodeURIComponent(token)}; Max-Age=${maxAgeSeconds}; Path=/; HttpOnly; SameSite=Strict${secure}`);
   }
 
@@ -332,7 +351,7 @@ export async function createServer({
     resetLimit('login-user-ip', `${username}:${clientIp(req)}`);
     const token = randomBytes(32).toString('base64url');
     user.devices = [...(user.devices ?? []), hashToken(token)].slice(-MAX_DEVICES);
-    const secure = production ? '; Secure' : '';
+    const secure = production || secureTransport ? '; Secure' : '';
     res.append('Set-Cookie', `qsc_device=${token}; Max-Age=${DEVICE_TTL_S}; Path=/api/auth; HttpOnly; SameSite=Strict${secure}`);
     return true; // caller persists the new device hash
   }
@@ -731,7 +750,7 @@ export async function createServer({
   });
 
   // ----- WebSocket relay -----------------------------------------------------------------------
-  const httpServer = createHttpServer(app);
+  const httpServer = tls ? createHttpsServer(tlsServerOptions(tls), app) : createHttpServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PACKET_BYTES * 2 });
 
   function safeSend(socket, message) {

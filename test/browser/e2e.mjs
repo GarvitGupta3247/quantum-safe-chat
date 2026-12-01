@@ -1,7 +1,10 @@
 // Real-browser end-to-end test: production build served by the real server, two isolated browser
 // contexts, strict CSP enforced. Uses a locally installed Chrome/Edge via playwright-core
 // (set CHROME_PATH to override). Run `npm run build` first.
+// E2E_TLS=1 runs the same steps over HTTPS/WSS with post-quantum TLS (throwaway certificate, needs
+// openssl) and checks, from Chrome itself, that every response used X25519MLKEM768.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,9 +26,18 @@ if (!executablePath) {
 if (!existsSync('dist/index.html')) throw new Error('Run `npm run build` first.');
 
 const PORT = Number(process.env.E2E_PORT || 3917);
-const ORIGIN = `http://127.0.0.1:${PORT}`;
+const TLS = process.env.E2E_TLS === '1';
+const ORIGIN = TLS ? `https://localhost:${PORT}` : `http://127.0.0.1:${PORT}`;
 const dataDir = mkdtempSync(join(tmpdir(), 'qsc-e2e-'));
-const server = await createServer({ dataDir, distDir: 'dist', allowedOrigins: [ORIGIN], log: { log() {}, error() {} } });
+let tls = null;
+if (TLS) {
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '1',
+    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+    '-keyout', join(dataDir, 'tls-key.pem'), '-out', join(dataDir, 'tls-cert.pem')], { stdio: 'ignore' });
+  tls = { key: readFileSync(join(dataDir, 'tls-key.pem')), cert: readFileSync(join(dataDir, 'tls-cert.pem')) };
+}
+const tlsGroups = new Set(); // key-exchange group Chrome reports for each HTTPS response
+const server = await createServer({ dataDir, distDir: 'dist', allowedOrigins: [ORIGIN], tls, log: { log() {}, error() {} } });
 await server.listen(PORT);
 const browser = await chromium.launch({ executablePath, headless: true });
 const results = [];
@@ -47,8 +59,15 @@ const problems = [];
 const outbound = [];
 
 async function newUser(name) {
-  const context = await browser.newContext({ acceptDownloads: true });
+  const context = await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: TLS });
   const page = await context.newPage();
+  if (TLS) {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Network.enable');
+    cdp.on('Network.responseReceived', ({ response }) => {
+      if (response.securityDetails) tlsGroups.add(`${response.securityDetails.protocol} ${response.securityDetails.keyExchangeGroup}`);
+    });
+  }
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (event) => console.error(`CSP violation: ${event.violatedDirective} ${event.blockedURI}`));
   });
@@ -168,6 +187,11 @@ try {
       assert.ok(!/"password"/.test(request.body), `password field in request to ${request.url}`);
     }
   });
+  if (TLS) {
+    await step('post-quantum TLS: Chrome negotiated X25519MLKEM768 over TLS 1.3 for every response', async () => {
+      assert.deepEqual([...tlsGroups], ['TLS 1.3 X25519MLKEM768'], `observed: ${[...tlsGroups].join(', ')}`);
+    });
+  }
   console.log(`Browser timings (ms, includes Argon2id + key generation): ${JSON.stringify(timings)}`);
 } catch (error) {
   exitCode = 1;

@@ -138,17 +138,31 @@ tolerated (up to 256 skipped keys per chain, 1,000 total).
 | Transport confidentiality of metadata, cookie, client code | TLS | **Deployment configuration** (§6.1) |
 
 ## 4. Verified by automated tests
-`npm test` (47 tests, Node) and `npm run test:browser` (9 steps, real Chrome). Highlights, each
-run against the real server and real `ChatClient` code paths:
+`npm test` (64 tests, Node), `npm run test:browser` (9 steps, real Chrome) and
+`npm run test:browser:tls` (the same 9 steps over post-quantum HTTPS/WSS, plus a 10th). Highlights,
+each run against the real server and real `ChatClient` code paths:
+* **NIST known-answer tests** (`test/unit/acvp.test.js`, `npm run test:acvp`): 198 ACVP vectors from
+  usnistgov/ACVP-Server (commit c719d09), filtered to ML-KEM-768 and ML-DSA-65
+  (`scripts/extract-acvp-vectors.mjs`), run against the exact `@noble/post-quantum` functions the
+  protocol calls. Key generation, encapsulation, decapsulation (including implicit rejection),
+  both FIPS 203 key checks, and ML-DSA key generation, signing (pure, pre-hash, internal,
+  external-mu; deterministic and hedged) and verification all match byte for byte. Pre-hash cases
+  whose hash is weaker than ML-DSA-65's 192-bit level (e.g. SHA2-256) are refused by the library by
+  design, and the test requires exactly those refusals. This shows the primitives compute the
+  standard; it is **not** a CAVP/CMVP validation (that needs an accredited lab).
+* **Post-quantum TLS** (`test/integration/pq-tls.test.js`): the server's HTTPS mode negotiates
+  `X25519MLKEM768` over TLS 1.3 (read from OpenSSL's own client), falls back to classical groups
+  for older clients unless `pqOnly`, refuses TLS 1.2 and sets `Secure` cookies; the TLS browser run
+  checks from Chrome's DevTools protocol that every response used `X25519MLKEM768`.
 * The original F1 attack (database + captured login traffic → private key) fails; neither the
   password, the export key nor any private key appears in traffic or the database; offline
   guessing requires the OPAQUE server setup and one Argon2id evaluation per guess
   (`test/integration/attack-key-custody.test.js`).
 * Key substitution by the server is detected and blocks sending, including on a new device; a
   forged identity for a pinned contact is rejected and quarantined (`attack-protocol.test.js`).
-* 16 tampering variants (relabelled sender, altered recipient/conversation/ID/timestamp/counter/
+* 20 tampering variants (relabelled sender, altered recipient/conversation/ID/timestamp/counter/
   ratchet key/nonce/ciphertext, corrupted or missing signatures, foreign signer, extra fields,
-  wrong version) are rejected; misdirected and replayed packets are rejected; reordering works.
+  unknown version, downgrade to v1, altered post-quantum ratchet fields) are rejected; misdirected and replayed packets are rejected; reordering works.
 * AEAD binding is tested independently of signatures (sender re-signs altered metadata), and an
   invalid ML-KEM ciphertext is shown to fail at AEAD, not "succeed" (`test/unit/protocol.test.js`).
 * Forward secrecy and post-compromise security are demonstrated with device-state snapshots
@@ -228,11 +242,19 @@ messages.
 Application-level ML-KEM does **not** make HTTPS/WSS quantum-resistant. TLS still protects session
 cookies, metadata, vault ciphertext in transit, and the integrity of the delivered client code.
 * Use HTTPS/WSS only in production (`NODE_ENV=production` sets `Secure` cookies and HSTS).
-* Prefer hybrid post-quantum key exchange (`X25519MLKEM768`) at whatever terminates TLS.
-  Verified locally: Node 25.7 / OpenSSL 3.5.5 completes a TLS 1.3 handshake when the client offers
-  *only* `X25519MLKEM768`. Whether a hosting provider's edge proxy negotiates it is a deployment
-  property that must be checked there (e.g. with a current browser's security panel or
-  `openssl s_client -groups X25519MLKEM768`); it has **not** been verified for any deployment.
+* **Post-quantum TLS is built in** for direct HTTPS: set `TLS_KEY_FILE` and `TLS_CERT_FILE` (for a
+  local test, `npm run cert:local` then `npm run start:tls`). The server then speaks TLS 1.3 only
+  and prefers the hybrid `X25519MLKEM768` exchange (draft-ietf-tls-ecdhe-mlkem), with X25519 and
+  P-256 as classical fallbacks; `TLS_PQ_ONLY=1` refuses clients without it. Needs Node built with
+  OpenSSL >= 3.5 (Node 24+). The Vite LAN HTTPS mode uses the same settings. Verified by the tests
+  above, including from Chrome itself.
+* **Behind a proxy or host that terminates TLS**, the app's setting does not apply; configure the
+  group there. nginx built against OpenSSL >= 3.5: `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`.
+  Caddy built with Go >= 1.24 offers `X25519MLKEM768` by default. **Render** terminates TLS in its
+  own edge, which this app cannot configure; its `render.yaml` also pins Node 22 (OpenSSL 3.0, no
+  ML-KEM groups), which only matters if the app terminates TLS itself. Whether any particular edge
+  negotiates `X25519MLKEM768` has **not** been verified for a real deployment: check with a current
+  browser's security panel or `openssl s_client -connect host:443 -groups X25519MLKEM768`.
 * The password no longer crosses the network, so recorded TLS traffic no longer yields it even if
   TLS is broken later. Recorded OPAQUE transcripts are subject to limitation §5.5.
 
