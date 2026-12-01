@@ -7,7 +7,7 @@
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { LAND_BITS, LAND_HEIGHT, LAND_WIDTH } from '../src/ui/landmask.js';
+import { LAND_BITS, LAND_HEIGHT, LAND_WIDTH } from './landmask.js';
 
 const require = createRequire(resolve(import.meta.dirname, '../../cinephile/package.json'));
 const sharp = require('sharp');

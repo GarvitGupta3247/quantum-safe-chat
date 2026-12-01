@@ -1,7 +1,3 @@
-import '@fontsource-variable/fraunces/full.css';
-import '@fontsource-variable/plus-jakarta-sans';
-import '@fontsource/dm-mono/400.css';
-import '@fontsource/dm-mono/500.css';
 import './style.css';
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
 import { ChatClient } from './protocol/client.js';
@@ -9,9 +5,7 @@ import { MAX_TEXT_LENGTH } from './protocol/envelope.js';
 import { checkPassword, PASSWORD_MIN_LENGTH } from './protocol/password.js';
 import { removeLegacyLocalKey, scanLegacyLocalKeys } from './protocol/legacy.js';
 import { runSelfTests } from './research/selftests.js';
-import { Globe } from './ui/globe.js';
-import { portalAlreadySeen, runPortal } from './ui/portal.js';
-import { ActivityWave, installSpotlight, scrambleIn } from './ui/effects.js';
+import { cta, renderLanding } from './site/landing.js';
 import { ALGORITHMS, buildResearchReport } from './research/report.js';
 
 const root = document.querySelector('#app');
@@ -133,83 +127,23 @@ const ICONS = {
   fingerprint: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0v2"/><path d="M9 20c1-2 1.5-4.5 1.5-8a1.5 1.5 0 0 1 3 0c0 3-.4 5.7-1.5 8"/><path d="M6 14c0 2-.4 3.5-1 5M18 15c0 1.5-.2 3-.6 4.3"/></svg>',
 };
 
-function brandMark() {
-  return '<span class="brand-mark" aria-hidden="true"><i class="ring"></i><i class="core">Q</i><i class="orbiter"></i></span>';
+const logotype = (href = '') => (href ? `<a href="${href}" class="logotype">QuantumSafe</a>` : '<span class="logotype">QuantumSafe</span>');
+
+// ----- landing page and routing ---------------------------------------------------------------
+// Signed-out visitors see the landing page; #signin (or any "Open the app" link) shows sign-in.
+let leaveLanding = null;
+
+function showLanding() {
+  leaveLanding?.();
+  leaveLanding = renderLanding(root);
+  if (location.hash && location.hash !== '#top') root.querySelector(location.hash)?.scrollIntoView();
+  else window.scrollTo(0, 0);
 }
 
-function hudCorners() {
-  return '<i class="hud-corner tl"></i><i class="hud-corner tr"></i><i class="hud-corner bl"></i><i class="hud-corner br"></i>';
-}
-
-function backdrop() {
-  return '<div class="scene-backdrop" aria-hidden="true"><div class="aurora a1"></div><div class="aurora a2"></div><div class="aurora a3"></div><div class="grid-floor"></div><div class="grain"></div></div>';
-}
-
-const PROTOCOL_TICKER = 'OPAQUE · RFC 9807 ✦ ARGON2ID 64 MIB ✦ ML-KEM-768 · FIPS 203 ✦ ML-DSA-65 · FIPS 204 ✦ X25519 ✦ ED25519 ✦ DOUBLE RATCHET ✦ AES-256-GCM ✦ ';
-
-// Persistent canvases: kept across re-renders and re-attached to their slots.
-let authGlobe = null;
-let chatGlobe = null;
-let chatGlobePeer = null;
-let activityWave = null;
-
-function getAuthGlobe() {
-  authGlobe ??= new Globe({
-    density: 2, startLon: 20, tilt: 0.38, scale: 0.9,
-    markers: [
-      { lat: 51.5, lon: -0.1, label: 'ML-KEM-768', color: '#3de0ff' },
-      { lat: 40.7, lon: -74, label: 'X25519', color: '#e0398f', tone: 'magenta' },
-      { lat: 12.97, lon: 77.6, label: 'ML-DSA-65', color: '#f5a524', tone: 'amber' },
-      { lat: -33.9, lon: 151.2, label: 'Double Ratchet', color: '#3de0ff' },
-      { lat: 35.7, lon: 139.7, color: '#e0398f' },
-      { lat: -23.5, lon: -46.6, color: '#f5a524' },
-    ],
-    arcs: [
-      { from: [51.5, -0.1], to: [12.97, 77.6] },
-      { from: [40.7, -74], to: [51.5, -0.1] },
-      { from: [12.97, 77.6], to: [-33.9, 151.2] },
-      { from: [35.7, 139.7], to: [-23.5, -46.6], height: 0.35 },
-    ],
-  });
-  return authGlobe;
-}
-
-// Pseudo-coordinates from a username: an illustration of "you" and "them", never a real location.
-function namePoint(name) {
-  let h = 2166136261;
-  for (const char of name) h = Math.imul(h ^ char.charCodeAt(0), 16777619);
-  return [((h >>> 8) % 110) - 50, ((h >>> 3) % 340) - 170];
-}
-
-function getChatGlobe() {
-  chatGlobe ??= new Globe({ density: 2.6, scale: 0.86, autoRotate: 0.0022, labels: true, className: 'mini' });
-  return chatGlobe;
-}
-
-function updateChatGlobe(peer) {
-  const globe = getChatGlobe();
-  if (chatGlobePeer === `${state.me}:${peer}`) return;
-  chatGlobePeer = `${state.me}:${peer}`;
-  const mine = namePoint(state.me ?? 'me');
-  const theirs = peer ? namePoint(peer) : null;
-  globe.setMarkers([
-    { lat: mine[0], lon: mine[1], label: 'you', color: '#3de0ff' },
-    ...(theirs ? [{ lat: theirs[0], lon: theirs[1], label: peer, color: '#e0398f', tone: 'magenta' }] : []),
-  ]);
-  globe.setArcs(theirs ? [{ from: mine, to: theirs, color: '#3de0ff', height: 0.3 }] : []);
-}
-
-function mountPersistent() {
-  const authSlot = root.querySelector('[data-slot="auth-globe"]');
-  if (authSlot) getAuthGlobe().mount(authSlot);
-  const chatSlot = root.querySelector('[data-slot="chat-globe"]');
-  if (chatSlot) getChatGlobe().mount(chatSlot);
-  const waveSlot = root.querySelector('[data-slot="wave"]');
-  if (waveSlot) {
-    activityWave ??= new ActivityWave();
-    activityWave.mount(waveSlot);
-  }
-  scrambleIn(root);
+function closeLanding() {
+  leaveLanding?.();
+  leaveLanding = null;
+  window.scrollTo(0, 0);
 }
 
 // ----- authentication -------------------------------------------------------------------------
@@ -217,7 +151,7 @@ function mountPersistent() {
 function legacyKeyBanner() {
   const plaintext = scanLegacyLocalKeys(storage).filter((entry) => entry.kind === 'plaintext-private-key');
   if (!plaintext.length) return '';
-  return `<div class="error-banner" role="alert">This browser still holds an UNENCRYPTED private key from an old version (${plaintext.map((entry) => escapeHtml(entry.username)).join(', ')}). It is never used. <button class="small-button danger" data-action="delete-legacy-keys" type="button">Delete it</button></div>`;
+  return `<div class="error-banner" role="alert">This browser still holds an UNENCRYPTED private key from an old version (${plaintext.map((entry) => escapeHtml(entry.username)).join(', ')}). It is never used. <button class="pill-button" data-variant="danger" data-size="sm" data-action="delete-legacy-keys" type="button">Delete it</button></div>`;
 }
 
 const POLICY_CHECKS = [
@@ -228,58 +162,49 @@ const POLICY_CHECKS = [
 ];
 
 function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') {
+  closeLanding();
+  const field = (id, label, input, extra = '', cls = '') => `<label class="field ${cls}" for="${id}"><span class="field-label"${id === 'password' ? ' id="passwordLabel"' : ''}>${label}</span><span class="field-box">${input}${extra}</span></label>`;
   root.innerHTML = `
     <div class="auth-scene">
-      ${backdrop()}
       <header class="auth-topbar">
-        <div class="brand">${brandMark()}<span class="wordmark">QuantumSafe<em>.</em></span></div>
-        <p class="topbar-tag mono"><span class="spectrum-dots"><i></i><i></i><i></i></span>POST-QUANTUM MESSAGING · RESEARCH PROTOTYPE</p>
+        ${logotype('#top')}
+        <a href="#top" class="nav-pill">Back to the site</a>
       </header>
       <main class="auth-stage">
-        <section class="globe-stage" aria-label="Decorative globe">
-          <div class="orbit o1" aria-hidden="true"></div><div class="orbit o2" aria-hidden="true"></div>
-          <div class="globe-slot" data-slot="auth-globe"></div>
-          <p class="globe-hint mono">DRAG TO SPIN · ILLUSTRATION ONLY — NO LOCATION DATA IS COLLECTED</p>
+        <section>
+          <p class="eyebrow">Post-quantum messaging · research prototype</p>
+          <h1 class="auth-title" id="authTitle">Sign in</h1>
+          <p class="auth-lede">End-to-end encrypted messages with PQXDH (X25519 + ML-KEM-768), the Double Ratchet, and Ed25519 + ML-DSA-65 identities.</p>
         </section>
-        <section class="auth-column">
-          <h1 class="auth-title"><span data-scramble>Authentication</span></h1>
-          <p class="auth-lede">End-to-end encrypted messaging with <strong>PQXDH</strong> (X25519 + ML-KEM-768), the <strong>Double Ratchet</strong>, and <strong>Ed25519 + ML-DSA-65</strong> identities.</p>
-          <div class="auth-card glass hud spotlight">
-            ${hudCorners()}
-            <div class="card-chrome"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span class="mono" id="authRoute">opaque://login</span><span class="chrome-lock mono">${ICONS.lock}E2E</span></div>
-            <div class="auth-tabs" role="tablist">
-              <button class="tab" data-mode="login" type="button" role="tab">Sign in</button>
-              <button class="tab" data-mode="register" type="button" role="tab">Create account</button>
-              <button class="tab" data-mode="legacy" type="button" role="tab">Upgrade legacy</button>
-              <span class="tab-glider" aria-hidden="true"></span>
-            </div>
-            ${errorMessage ? `<div class="error-banner" role="alert">${escapeHtml(errorMessage)}</div>` : ''}
-            ${legacyKeyBanner()}
-            <form id="authForm" data-mode="login" novalidate>
-              <label class="field" for="username"><span class="field-icon">${ICONS.user}</span><input id="username" name="username" autocomplete="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_\\-]{3,24}" placeholder=" " value="${escapeHtml(usernameValue)}" required /><span class="field-label">Username</span></label>
-              <label class="field" for="password"><span class="field-icon">${ICONS.lock}</span><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" placeholder=" " required /><span class="field-label" id="passwordLabel">Password</span><button class="reveal" type="button" data-reveal="password" aria-label="Show password">${ICONS.eye}</button></label>
-              <label class="field mode-register" for="confirmPassword"><span class="field-icon">${ICONS.key}</span><input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="256" placeholder=" " /><span class="field-label">Confirm password</span></label>
-              <label class="field mode-legacy" for="newPassword"><span class="field-icon">${ICONS.key}</span><input id="newPassword" name="newPassword" type="password" autocomplete="new-password" maxlength="256" placeholder=" " /><span class="field-label">New password (must differ)</span></label>
-              <ul class="policy mode-register" id="policyList" aria-live="polite">${POLICY_CHECKS.map(([key, label]) => `<li data-check="${key}"><i></i>${label}</li>`).join('')}</ul>
-              <button id="authSubmit" class="primary-button portal-button" type="submit"><span class="btn-label">Sign in</span><span class="btn-arrow" aria-hidden="true">→</span></button>
-            </form>
-            <p class="auth-footnote" id="authFootnote"></p>
-            <div class="card-foot">${ICONS.shield}<span>Password processed locally by OPAQUE + Argon2id. Keys are decrypted only in this browser.</span></div>
+        <section class="auth-card" aria-labelledby="authTitle">
+          <div class="auth-tabs" role="tablist" aria-label="Account action">
+            <button class="tab" data-mode="login" type="button" role="tab">Sign in</button>
+            <button class="tab" data-mode="register" type="button" role="tab">Create account</button>
+            <button class="tab" data-mode="legacy" type="button" role="tab">Upgrade legacy</button>
           </div>
+          ${errorMessage ? `<div class="error-banner" role="alert">${escapeHtml(errorMessage)}</div>` : ''}
+          ${legacyKeyBanner()}
+          <form id="authForm" data-mode="login" novalidate>
+            ${field('username', 'Username', `<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="24" pattern="[A-Za-z0-9_\-]{3,24}" value="${escapeHtml(usernameValue)}" required />`)}
+            ${field('password', 'Password', '<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required />', `<button class="reveal" type="button" data-reveal="password" aria-label="Show password">${ICONS.eye}</button>`)}
+            ${field('confirmPassword', 'Confirm password', '<input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="256" />', '', 'mode-register')}
+            ${field('newPassword', 'New password (must differ)', '<input id="newPassword" name="newPassword" type="password" autocomplete="new-password" maxlength="256" />', '', 'mode-legacy')}
+            <ul class="policy mode-register" id="policyList" aria-live="polite">${POLICY_CHECKS.map(([key, label]) => `<li data-check="${key}"><i></i>${label}</li>`).join('')}</ul>
+            ${cta('Sign in', { tag: 'button', type: 'submit', id: 'authSubmit', size: 'lg' })}
+          </form>
+          <p class="auth-footnote" id="authFootnote"></p>
         </section>
       </main>
-      <footer class="auth-status mono">
-        <span class="status-item" id="relayStatus"><i class="pulse-dot"></i>Checking relay…</span>
-        <span class="status-item"><i class="pulse-dot good"></i>Password never leaves this browser</span>
-        <div class="ticker" aria-hidden="true"><div class="ticker-track"><span>${PROTOCOL_TICKER}</span><span>${PROTOCOL_TICKER}</span></div></div>
+      <footer class="auth-status">
+        <span class="status-chip" id="relayStatus"><i class="dot"></i>Checking relay…</span>
+        <span class="status-chip"><i class="dot good"></i>Password never leaves this browser</span>
       </footer>
     </div>`;
 
-  mountPersistent();
   fetch('/api/health', { credentials: 'same-origin' })
     .then((response) => { if (!response.ok) throw new Error(); return response.json(); })
-    .then(() => { const el = root.querySelector('#relayStatus'); if (el) el.innerHTML = '<i class="pulse-dot good"></i>Relay reachable'; })
-    .catch(() => { const el = root.querySelector('#relayStatus'); if (el) el.innerHTML = '<i class="pulse-dot bad"></i>Relay unreachable'; });
+    .then(() => { const el = root.querySelector('#relayStatus'); if (el) el.innerHTML = '<i class="dot good"></i>Relay reachable'; })
+    .catch(() => { const el = root.querySelector('#relayStatus'); if (el) el.innerHTML = '<i class="dot bad"></i>Relay unreachable'; });
 
   const form = root.querySelector('#authForm');
   const submit = root.querySelector('#authSubmit');
@@ -289,7 +214,7 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
     legacy: 'For accounts created before v0.6. This is the only time your old password is sent to the server (as the old version always did). You will get new identity keys; old messages are imported but marked unauthenticated.',
   };
   const labels = { login: 'Sign in', register: 'Create account', legacy: 'Upgrade account' };
-  const routes = { login: 'opaque://login', register: 'opaque://register', legacy: 'legacy://upgrade' };
+  const titles = { login: 'Sign in', register: 'Join', legacy: 'Upgrade' };
   const updatePolicy = () => {
     const user = form.username.value.trim().toLowerCase();
     for (const [key, , test] of POLICY_CHECKS) {
@@ -307,8 +232,8 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
     form.newPassword.required = mode === 'legacy';
     root.querySelector('#passwordLabel').textContent = mode === 'legacy' ? 'Old password' : 'Password';
     form.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
-    submit.querySelector('.btn-label').textContent = labels[mode];
-    root.querySelector('#authRoute').textContent = routes[mode];
+    submit.querySelector('.cta-label').textContent = labels[mode];
+    root.querySelector('#authTitle').textContent = titles[mode];
     root.querySelector('#authFootnote').textContent = footnotes[mode];
     updatePolicy();
   };
@@ -344,9 +269,7 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
     if (mode === 'legacy' && !newPassword) return showAuth('Choose a new password for the upgraded account.', username, mode);
     submit.disabled = true;
     root.querySelector('.auth-card').classList.add('is-working');
-    submit.querySelector('.btn-label').textContent = { login: 'Authenticating (Argon2id)…', register: 'Generating keys…', legacy: 'Upgrading account…' }[mode];
-    getAuthGlobe().pulse(0);
-    getAuthGlobe().pulse(2);
+    submit.querySelector('.cta-label').textContent = { login: 'Authenticating (Argon2id)…', register: 'Generating keys…', legacy: 'Upgrading account…' }[mode];
     // Let the button repaint before the CPU-heavy Argon2id / key generation work starts.
     await new Promise((resolve) => setTimeout(resolve, 60));
     const client = createClient();
@@ -368,20 +291,17 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
 function createClient() {
   const client = new ChatClient({ storage });
   client.on('trace', (event) => {
-    activityWave?.bump(event.outcome === 'failure' ? 0.9 : 0.35);
     state.cryptoEvents.unshift(event);
     state.cryptoEvents = state.cryptoEvents.slice(0, 150);
     if (state.view === 'trace' || state.view === 'chat') renderApp();
   });
   client.on('message', ({ peer }) => {
-    if (peer === state.active) chatGlobe?.pulse(0, { reverse: true });
-    activityWave?.bump(0.9);
     if (peer !== state.active || state.view !== 'chat') state.unread[peer] = (state.unread[peer] || 0) + 1;
     if (!state.users.some((user) => user.username === peer)) refreshUsers();
     renderApp();
   });
   client.on('history', () => renderApp());
-  client.on('sent', ({ peer }) => { if (peer === state.active) chatGlobe?.pulse(0); activityWave?.bump(0.9); state.status = 'Delivered to relay'; renderApp(); });
+  client.on('sent', () => { state.status = 'Delivered to relay'; renderApp(); });
   client.on('send-failed', ({ error }) => { state.status = `Relay rejected a message: ${error ?? 'unknown error'}`; renderApp(); });
   client.on('rejected', ({ code, claimedFrom }) => {
     addNotice(`A message claiming to be from ${claimedFrom} was discarded: it ${REJECTION_TEXT[code] ?? `failed verification (${code})`}.`, code === 'replay' ? 'info' : 'danger');
@@ -492,7 +412,7 @@ function contactBadge(username) {
 
 function avatar(username, size = '') {
   const hue = [...username].reduce((acc, char) => acc + char.charCodeAt(0), 0) % 5;
-  return `<span class="avatar-ring ring-${contactState(username)} ${size}"><span class="contact-avatar avatar-${hue}">${escapeHtml(username.slice(0, 1).toUpperCase())}</span></span>`;
+  return `<span class="avatar tone-${hue} trust-${contactState(username)} ${size}" aria-hidden="true">${escapeHtml(username.slice(0, 1).toUpperCase())}</span>`;
 }
 
 function messageBadges(message, mine) {
@@ -510,12 +430,12 @@ function renderMessages() {
   const list = root.querySelector('#messageList');
   if (!list) return;
   if (!state.active) {
-    list.innerHTML = '<div class="empty-state"><div class="empty-orb" aria-hidden="true"></div><h3>No conversations yet</h3><p>Create another account in a second browser or private window to test messaging.</p></div>';
+    list.innerHTML = '<div class="empty-state"><div class="empty-mark" aria-hidden="true"></div><h3>No conversations yet</h3><p>Create another account in a second browser or private window to test messaging.</p></div>';
     return;
   }
   const history = state.client.history(state.active);
   if (!history.length) {
-    list.innerHTML = '<div class="empty-state"><div class="empty-orb" aria-hidden="true"></div><h3>Start a conversation</h3><p>Messages are signed and encrypted in this browser. The relay only stores ciphertext until it is delivered.</p></div>';
+    list.innerHTML = '<div class="empty-state"><div class="empty-mark" aria-hidden="true"></div><h3>Start a conversation</h3><p>Messages are signed and encrypted in this browser. The relay only stores ciphertext until it is delivered.</p></div>';
     return;
   }
   let lastDay = '';
@@ -541,12 +461,12 @@ function renderIdentityPanels(activeUser) {
   const quarantined = state.client.quarantined(activeUser.username);
   let banner = '';
   if (contact.state === 'changed') {
-    banner = `<div class="alert-banner" role="alert"><span><strong>${name}'s identity key changed.</strong> This happens if they reinstalled or upgraded, but it is also exactly what a server-side key substitution looks like. Sending is blocked${quarantined ? ` and ${quarantined} incoming message(s) are held` : ''}. Compare the new safety number with ${name} over another channel before accepting.</span><span class="actions"><button class="small-button" data-action="toggle-safety" type="button">Show new safety number</button><button class="small-button danger" data-action="accept-identity" type="button">I verified it — accept new key</button></span></div>`;
+    banner = `<div class="alert-banner" role="alert"><span><strong>${name}'s identity key changed.</strong> This happens if they reinstalled or upgraded, but it is also exactly what a server-side key substitution looks like. Sending is blocked${quarantined ? ` and ${quarantined} incoming message(s) are held` : ''}. Compare the new safety number with ${name} over another channel before accepting.</span><span class="actions"><button class="pill-button" data-size="sm" data-action="toggle-safety" type="button">Show new safety number</button><button class="pill-button" data-variant="danger" data-size="sm" data-action="accept-identity" type="button">I verified it — accept new key</button></span></div>`;
   } else if (contact.state === 'unknown') {
     banner = `<div class="alert-banner info"><span>Your first message will pin ${name}'s identity key (trust on first use). Compare safety numbers afterwards to protect against a malicious server.</span></div>`;
   }
   const safety = state.showSafety ? state.client.safetyNumber(activeUser.username) : null;
-  const panel = state.showSafety ? `<div class="safety-panel glass">${safety ? `<p>Safety number for you and ${name}${contact.state === 'changed' ? ' (with the NEW key)' : ''}. Read it aloud or compare it in person; if it matches on both devices, nobody substituted keys.</p><div class="safety-number">${safety.split(' ').map((group) => `<span>${group}</span>`).join('')}</div>${contact.state === 'unverified' ? '<button class="small-button glow" data-action="mark-verified" type="button">Numbers match — mark verified</button>' : contact.state === 'verified' ? '<button class="small-button" data-action="mark-unverified" type="button">Clear verification</button>' : ''}` : `No identity key is pinned for ${name} yet. Exchange a message first.`}</div>` : '';
+  const panel = state.showSafety ? `<div class="safety-panel">${safety ? `<p>Safety number for you and ${name}${contact.state === 'changed' ? ' (with the NEW key)' : ''}. Read it aloud or compare it in person; if it matches on both devices, nobody substituted keys.</p><div class="safety-number">${safety.split(' ').map((group) => `<span>${group}</span>`).join('')}</div>${contact.state === 'unverified' ? '<button class="pill-button" data-variant="primary" data-size="sm" data-action="mark-verified" type="button">Numbers match — mark verified</button>' : contact.state === 'verified' ? '<button class="pill-button" data-size="sm" data-action="mark-unverified" type="button">Clear verification</button>' : ''}` : `No identity key is pinned for ${name} yet. Exchange a message first.`}</div>` : '';
   return banner + panel;
 }
 
@@ -563,7 +483,7 @@ function renderInspector(activeUser) {
   const trust = peer ? contactState(peer) : 'unknown';
   const contact = peer && !activeUser.legacy ? state.client.contact(peer) : null;
   const [trustTitle, trustNote] = TRUST_COPY[trust];
-  const recent = state.cryptoEvents.slice(0, 4).map((event) => `<li class="${event.outcome}"><i></i><span>${escapeHtml(event.title)}</span><time>${escapeHtml(new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</time></li>`).join('');
+  const recent = state.cryptoEvents.slice(0, 5).map((event) => `<li class="${event.outcome}"><i></i><span>${escapeHtml(event.title)}</span><time>${escapeHtml(new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</time></li>`).join('');
   const layers = [
     ['Login', 'OPAQUE + Argon2id'],
     ['Session', 'PQXDH · X25519 + ML-KEM-768'],
@@ -571,22 +491,22 @@ function renderInspector(activeUser) {
     ['Identity', 'Ed25519 + ML-DSA-65'],
   ];
   return `
-    <aside class="inspector glass" aria-label="Session inspector">
-      <p class="eyebrow">SESSION INSPECTOR</p>
-      <div class="inspector-globe"><div class="globe-slot" data-slot="chat-globe"></div><p class="globe-caption mono">Illustration · no location data</p></div>
-      <div class="inspector-card spotlight trust-${trust}">
-        <div class="card-row"><span class="mono label">TRUST</span><span class="trust-chip">${escapeHtml(trustTitle)}</span></div>
+    <aside class="panel inspector" aria-label="Session inspector">
+      <div class="inspector-card trust-${trust}">
+        <p class="eyebrow">Trust${peer ? ` · ${escapeHtml(peer)}` : ''}</p>
+        <p class="trust-title">${escapeHtml(trustTitle)}</p>
         <p class="card-note">${escapeHtml(trustNote)}</p>
-        <div class="fp-row"><span class="mono label">YOU</span><code>${escapeHtml(shortFp(state.client.fingerprint))}</code></div>
-        <div class="fp-row"><span class="mono label">${escapeHtml(peer ?? 'PEER')}</span><code>${escapeHtml(contact?.fp ? shortFp(contact.newFp ?? contact.fp) : '— not pinned yet')}</code></div>
       </div>
-      <div class="inspector-card spotlight">
-        <span class="mono label">PROTOCOL STACK</span>
-        <ul class="stack-list">${layers.map(([layer, value]) => `<li><i></i><span>${layer}</span><strong>${value}</strong></li>`).join('')}</ul>
+      <div class="inspector-card">
+        <div class="fp-row"><span class="eyebrow">You</span><code>${escapeHtml(shortFp(state.client.fingerprint))}</code></div>
+        <div class="fp-row"><span class="eyebrow">${escapeHtml(peer ?? 'Contact')}</span><code>${escapeHtml(contact?.fp ? shortFp(contact.newFp ?? contact.fp) : '— not pinned yet')}</code></div>
       </div>
-      <div class="inspector-card spotlight">
-        <div class="card-row"><span class="mono label">LIVE ACTIVITY</span><span class="mono dim">${state.cryptoEvents.length} events</span></div>
-        <div class="wave-slot" data-slot="wave"></div>
+      <div class="inspector-card">
+        <p class="eyebrow">Protocol stack</p>
+        <ul class="stack-list">${layers.map(([layer, value]) => `<li><span>${layer}</span><strong>${value}</strong></li>`).join('')}</ul>
+      </div>
+      <div class="inspector-card">
+        <p class="eyebrow">Live activity · ${state.cryptoEvents.length} events</p>
         <ul class="mini-trace">${recent || '<li class="info"><i></i><span>No operations yet</span></li>'}</ul>
       </div>
     </aside>`;
@@ -596,19 +516,18 @@ function renderChatWorkspace() {
   const activeUser = state.users.find((user) => user.username === state.active);
   const contact = activeUser && !activeUser.legacy ? state.client.contact(activeUser.username) : null;
   const canSend = Boolean(activeUser && !activeUser.legacy && contact?.state !== 'changed');
-  const notices = state.notices.map((notice, index) => `<div class="alert-banner ${notice.kind === 'info' ? 'info' : ''}"><span>${escapeHtml(notice.text)}</span><span class="actions"><button class="small-button" data-dismiss="${index}" type="button">Dismiss</button></span></div>`).join('');
+  const notices = state.notices.map((notice, index) => `<div class="alert-banner ${notice.kind === 'info' ? 'info' : ''}"><span>${escapeHtml(notice.text)}</span><span class="actions"><button class="pill-button" data-size="sm" data-dismiss="${index}" type="button">Dismiss</button></span></div>`).join('');
   const query = state.search.trim().toLowerCase();
   const visibleUsers = state.users.filter((user) => !query || user.username.includes(query));
   const online = state.users.filter((user) => user.online).length;
-  updateChatGlobe(activeUser?.username ?? null);
   return `
     <main class="workspace" data-pane="${state.mobilePane}">
-      <aside class="sidebar glass">
-        <div class="sidebar-heading"><div><p class="eyebrow">SECURE CHANNELS</p><h2>Messages</h2></div><span class="count-pill" title="${online} online">${online}<small>/${state.users.length}</small></span></div>
+      <aside class="panel sidebar">
+        <div class="sidebar-heading"><div><p class="eyebrow">Secure channels</p><h2>Messages</h2></div><span class="count-pill" title="${online} online">${online}<small>/${state.users.length}</small></span></div>
         <label class="search-field">${ICONS.search}<input id="contactSearch" type="search" placeholder="Search contacts" autocomplete="off" value="${escapeHtml(state.search)}" aria-label="Search contacts" /></label>
         <div class="contact-list">
           ${visibleUsers.length ? visibleUsers.map((user) => `
-            <button class="contact spotlight ${user.username === state.active ? 'selected' : ''} ${user.legacy ? 'legacy-contact' : ''}" data-user="${escapeHtml(user.username)}" type="button">
+            <button class="contact ${user.username === state.active ? 'selected' : ''} ${user.legacy ? 'legacy-contact' : ''}" data-user="${escapeHtml(user.username)}" type="button">
               ${avatar(user.username)}
               <span class="contact-copy"><strong>${escapeHtml(user.username)}</strong><small><i class="presence ${user.online ? 'online' : ''}"></i>${user.online ? 'Online' : 'Offline'} · ${contactBadge(user.username)}</small></span>
               ${state.unread[user.username] ? `<span class="unread-count">${state.unread[user.username]}</span>` : ''}
@@ -616,18 +535,17 @@ function renderChatWorkspace() {
         </div>
         <div class="sidebar-footer">${ICONS.shield}<div><strong>End-to-end encrypted</strong><small>The relay sees metadata, not content</small></div></div>
       </aside>
-      <section class="chat-panel glass">
+      <section class="panel chat-panel">
         <div class="conversation-header">
-          <button class="back-button" data-action="back-to-list" type="button" aria-label="Back to contacts">‹</button>
-          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">${activeUser.legacy ? 'LEGACY ACCOUNT' : 'PQXDH · DOUBLE RATCHET'}</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">NO CONVERSATION</p><h2>Select a conversation</h2><p class="person-status">Create two accounts to test the prototype</p></div>'}</div>
-          ${activeUser && !activeUser.legacy ? `<button class="secondary-button" data-action="toggle-safety" type="button">${ICONS.fingerprint}<span>Safety number</span></button>` : ''}
+          <button class="round-button back-button" data-action="back-to-list" type="button" aria-label="Back to contacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">${activeUser.legacy ? 'Legacy account' : 'PQXDH · Double Ratchet'}</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">No conversation</p><h2>Select a conversation</h2><p class="person-status">Create two accounts to test the prototype</p></div>'}</div>
+          ${activeUser && !activeUser.legacy ? `<button class="pill-button" data-action="toggle-safety" type="button" aria-label="Safety number">${ICONS.fingerprint}<span>Safety number</span></button>` : ''}
         </div>
-        ${notices}
-        ${renderIdentityPanels(activeUser)}
+        <div class="chat-notices">${notices}${renderIdentityPanels(activeUser)}</div>
         <div id="messageList" class="message-list" aria-live="polite"></div>
         <form id="composer" class="composer">
-          <div class="composer-row"><textarea id="messageInput" maxlength="${MAX_TEXT_LENGTH}" rows="1" placeholder="${canSend ? 'Write an end-to-end encrypted message…' : 'Sending is unavailable for this contact'}" ${canSend ? '' : 'disabled'}></textarea><button id="sendButton" class="send-button" type="submit" aria-label="Send message" ${canSend && !state.sending ? '' : 'disabled'}><span>Send</span>${ICONS.send}</button></div>
-          <div class="composer-meta mono"><span>${ICONS.lock}Signed + encrypted in this browser before it leaves</span><span class="char-count">${state.draft.length}/${MAX_TEXT_LENGTH}</span></div>
+          <div class="composer-row"><textarea id="messageInput" maxlength="${MAX_TEXT_LENGTH}" rows="1" placeholder="${canSend ? 'Write an end-to-end encrypted message…' : 'Sending is unavailable for this contact'}" ${canSend ? '' : 'disabled'}></textarea><button id="sendButton" class="round-button send-button" type="submit" aria-label="Send message" ${canSend && !state.sending ? '' : 'disabled'}>${ICONS.send}</button></div>
+          <div class="composer-meta"><span>${ICONS.lock}Signed + encrypted in this browser before it leaves</span><span class="char-count">${state.draft.length}/${MAX_TEXT_LENGTH}</span></div>
         </form>
       </section>
       ${renderInspector(activeUser)}
@@ -641,16 +559,16 @@ function renderAccountView() {
   return `
     <main class="tool-page">
       <div class="tool-heading"><div><p class="eyebrow">ACCOUNT AND KEY CUSTODY</p><h1>Account</h1><p>Your private keys live only inside an encrypted vault that this browser unlocks with a key derived from your password through OPAQUE. The server stores the vault as ciphertext.</p></div></div>
-      <div class="panel-card spotlight fingerprint-card"><div class="panel-heading"><div><p class="eyebrow">YOUR IDENTITY</p><h2>Identity fingerprint</h2></div><span class="status-tag">PUBLIC</span></div><strong class="fingerprint-value">${escapeHtml(shortFp(state.client.fingerprint))}</strong><p class="panel-note">SHA-256 over your username and Ed25519, ML-DSA-65 and X25519 identity public keys (first 96 bits shown). Contacts verify you with the per-conversation safety number.</p></div>
-      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">CHANGE PASSWORD</p><h2>Re-wrap the vault</h2></div></div>
+      <div class="panel-card fingerprint-card"><div class="panel-heading"><div><p class="eyebrow">YOUR IDENTITY</p><h2>Identity fingerprint</h2></div><span class="status-tag">PUBLIC</span></div><strong class="fingerprint-value">${escapeHtml(shortFp(state.client.fingerprint))}</strong><p class="panel-note">SHA-256 over your username and Ed25519, ML-DSA-65 and X25519 identity public keys (first 96 bits shown). Contacts verify you with the per-conversation safety number.</p></div>
+      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">CHANGE PASSWORD</p><h2>Re-wrap the vault</h2></div></div>
         <form id="passwordForm" class="inline-form">
           <label for="currentPassword">Current password</label><input id="currentPassword" type="password" autocomplete="current-password" required />
           <label for="nextPassword">New password (${PASSWORD_MIN_LENGTH}+ characters)</label><input id="nextPassword" type="password" autocomplete="new-password" required />
-          <button class="primary-button" type="submit">Change password</button>
+          <button class="pill-button" data-variant="primary" type="submit">Change password</button>
         </form>
         <p class="panel-note">A fresh OPAQUE login proves the current password, then a new OPAQUE record is registered and the vault is re-encrypted under a new data key. Other sessions are signed out. There is no password recovery: a forgotten password means a new account.</p>
       </div>
-      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">SECURITY EVENTS</p><h2>Rejected messages and key changes</h2></div><span class="status-tag">${log.length}</span></div>
+      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">SECURITY EVENTS</p><h2>Rejected messages and key changes</h2></div><span class="status-tag">${log.length}</span></div>
         ${log.length ? `<ul class="security-log">${log.map((entry) => `<li><strong>${escapeHtml(new Date(entry.at).toLocaleString())}</strong> · ${escapeHtml(entry.code)} · claimed sender ${escapeHtml(entry.claimedFrom)}</li>`).join('')}</ul>` : '<div class="event-empty">No security events.</div>'}
       </div>
     </main>`;
@@ -663,13 +581,13 @@ function renderTraceView() {
     <div class="event-row"><time>${escapeHtml(new Date(event.at).toLocaleTimeString())}</time><i class="event-indicator ${event.outcome === 'failure' ? 'failure' : event.outcome === 'info' ? 'info' : ''}"></i><div class="event-copy"><strong>${escapeHtml(event.title)}</strong><p>${escapeHtml(event.details)}</p></div><span class="event-status ${event.outcome === 'failure' ? 'failure' : event.outcome === 'info' ? 'info' : ''}">${escapeHtml(event.outcome)}</span></div>`).join('');
   return `
     <main class="tool-page">
-      <div class="tool-heading"><div><p class="eyebrow">LIVE PROTOCOL OBSERVABILITY</p><h1>Crypto Trace</h1><p>Operations performed by this browser, with sizes and timings. Keys, shared secrets, values derived from secrets, and plaintext are never shown or exported.</p></div><div class="heading-actions"><button class="secondary-button" data-action="clear-trace" type="button">Clear timeline</button><button class="primary-button" data-action="export-report" type="button">Export report ↗</button></div></div>
+      <div class="tool-heading"><div><p class="eyebrow">LIVE PROTOCOL OBSERVABILITY</p><h1>Crypto Trace</h1><p>Operations performed by this browser, with sizes and timings. Keys, shared secrets, values derived from secrets, and plaintext are never shown or exported.</p></div><div class="heading-actions"><button class="pill-button" data-action="clear-trace" type="button">Clear timeline</button><button class="pill-button" data-variant="primary" data-action="export-report" type="button">Export report</button></div></div>
       <div class="note-grid">
-        <div class="note-card spotlight"><span class="note-kicker">01 / LOGIN</span><h3>OPAQUE</h3><p>${escapeHtml(ALGORITHMS.authentication)}.</p></div>
-        <div class="note-card spotlight"><span class="note-kicker">02 / SESSION</span><h3>PQXDH</h3><p>${escapeHtml(ALGORITHMS.sessionSetup)}. A session is reported as established only after the first message authenticates.</p></div>
-        <div class="note-card spotlight"><span class="note-kicker">03 / MESSAGES</span><h3>Double Ratchet</h3><p>${escapeHtml(ALGORITHMS.messaging)}; ${escapeHtml(ALGORITHMS.identity)}.</p></div>
+        <div class="note-card"><span class="note-kicker">01 / LOGIN</span><h3>OPAQUE</h3><p>${escapeHtml(ALGORITHMS.authentication)}.</p></div>
+        <div class="note-card"><span class="note-kicker">02 / SESSION</span><h3>PQXDH</h3><p>${escapeHtml(ALGORITHMS.sessionSetup)}. A session is reported as established only after the first message authenticates.</p></div>
+        <div class="note-card"><span class="note-kicker">03 / MESSAGES</span><h3>Double Ratchet</h3><p>${escapeHtml(ALGORITHMS.messaging)}; ${escapeHtml(ALGORITHMS.identity)}.</p></div>
       </div>
-      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">EVENT TIMELINE</p><h2>Cryptographic operations</h2></div><span class="status-tag">${state.cryptoEvents.length} EVENTS</span></div><div class="event-list">${events || '<div class="event-empty">No events yet. Send or receive a message to populate this timeline.</div>'}</div></div>
+      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">EVENT TIMELINE</p><h2>Cryptographic operations</h2></div><span class="status-tag">${state.cryptoEvents.length} EVENTS</span></div><div class="event-list">${events || '<div class="event-empty">No events yet. Send or receive a message to populate this timeline.</div>'}</div></div>
       <p class="disclaimer-line">An educational observability aid, not an audit. Timings of the whole receive pipeline are shown only locally and are not secret-dependent per operation.</p>
     </main>`;
 }
@@ -734,23 +652,23 @@ function renderBenchmarkView() {
   const table = result ? `
     <div class="table-wrap"><table class="results-table"><thead><tr><th>Operation</th><th>N</th><th>Mean</th><th>Median</th><th>P95</th><th>Std dev</th></tr></thead><tbody>
       ${summaries.map(({ key, label, stats }) => `<tr><td>${escapeHtml(label)}${key.startsWith('x') && !result.x25519Supported ? '<br/><small>X25519 not supported</small>' : ''}</td><td>${stats.n}</td><td class="mono-cell">${stats.n ? escapeHtml(formatMs(stats.mean)) : '—'}</td><td class="mono-cell">${stats.n ? escapeHtml(formatMs(stats.median)) : '—'}</td><td class="mono-cell">${stats.n ? escapeHtml(formatMs(stats.p95)) : '—'}</td><td class="mono-cell">${stats.n ? escapeHtml(formatMs(stats.standardDeviation)) : '—'}</td></tr>`).join('')}
-    </tbody></table></div>` : '<div class="empty-lab"><div class="empty-lab-icon">↗</div><h3>No benchmark results yet</h3><p>Run the benchmark on this device. Results are measured live; nothing is preloaded.</p></div>';
+    </tbody></table></div>` : '<div class="empty-lab"><div class="empty-lab-icon">↗&#xFE0E;</div><h3>No benchmark results yet</h3><p>Run the benchmark on this device. Results are measured live; nothing is preloaded.</p></div>';
   const kemMedian = result ? summarizeSamples(result.metrics.kemExchange).median : null;
   const xMedian = result?.x25519Supported ? summarizeSamples(result.metrics.xExchange).median : null;
   const chartMax = Math.max(kemMedian || 0, xMedian || 0, 0.001);
   const bar = (value) => (value == null ? 0 : Math.max(1, (value / chartMax) * 100));
   const chart = result ? `<div class="chart-list"><div class="chart-row"><div class="chart-label"><span>ML-KEM-768 encap + decap (pure JS)</span><strong>${kemMedian == null ? '—' : escapeHtml(formatMs(kemMedian))}</strong></div><progress class="research-progress chart-progress" max="100" value="${bar(kemMedian)}"></progress></div><div class="chart-row"><div class="chart-label"><span>X25519 setup + ECDH both sides (native)</span><strong>${xMedian == null ? (result.x25519Supported ? '—' : 'Not supported') : escapeHtml(formatMs(xMedian))}</strong></div><progress class="research-progress chart-progress classical-progress" max="100" value="${bar(xMedian)}"></progress></div></div>` : '';
   const sizeCards = result ? `
-    <div class="metric-grid"><div class="metric-card spotlight"><span>ML-KEM public key</span><strong>${escapeHtml(formatBytes(result.sizes.kemPublicKeyBytes))}</strong><small>Observed byte length</small></div><div class="metric-card spotlight"><span>ML-KEM ciphertext</span><strong>${escapeHtml(formatBytes(result.sizes.kemCiphertextBytes))}</strong><small>Base64: ${escapeHtml(formatBytes(result.sizes.kemCiphertextBase64Bytes))}</small></div><div class="metric-card spotlight"><span>X25519 public key</span><strong>${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xPublicKeyBytes)) : 'Not supported'}</strong><small>${result.x25519Supported ? 'Observed byte length' : escapeHtml(result.x25519Error || 'Unavailable')}</small></div><div class="metric-card spotlight"><span>1 KiB envelope (JSON)</span><strong>ML-KEM ${escapeHtml(formatBytes(result.sizes.kemEnvelopeJsonBytes))}</strong><small>X25519 ${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xEnvelopeJsonBytes)) : 'not supported'}</small></div></div>` : '';
+    <div class="metric-grid"><div class="metric-card"><span>ML-KEM public key</span><strong>${escapeHtml(formatBytes(result.sizes.kemPublicKeyBytes))}</strong><small>Observed byte length</small></div><div class="metric-card"><span>ML-KEM ciphertext</span><strong>${escapeHtml(formatBytes(result.sizes.kemCiphertextBytes))}</strong><small>Base64: ${escapeHtml(formatBytes(result.sizes.kemCiphertextBase64Bytes))}</small></div><div class="metric-card"><span>X25519 public key</span><strong>${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xPublicKeyBytes)) : 'Not supported'}</strong><small>${result.x25519Supported ? 'Observed byte length' : escapeHtml(result.x25519Error || 'Unavailable')}</small></div><div class="metric-card"><span>1 KiB envelope (JSON)</span><strong>ML-KEM ${escapeHtml(formatBytes(result.sizes.kemEnvelopeJsonBytes))}</strong><small>X25519 ${result.x25519Supported ? escapeHtml(formatBytes(result.sizes.xEnvelopeJsonBytes)) : 'not supported'}</small></div></div>` : '';
   return `
     <main class="tool-page">
-      <div class="tool-heading"><div><p class="eyebrow">REPRODUCIBLE CLIENT-SIDE EXPERIMENT</p><h1>Benchmark Lab</h1><p>Measure ML-KEM-768 and an X25519 baseline in this browser. Read the methodology note: the two run in different implementation environments.</p></div><div class="heading-actions"><label class="sample-control">Samples <input id="benchmarkIterations" type="number" min="20" max="500" step="10" value="${result?.sampleCount ?? 100}" ${state.benchmarkRunning ? 'disabled' : ''}></label><button id="runBenchmarks" class="primary-button" type="button" ${state.benchmarkRunning ? 'disabled' : ''}>${state.benchmarkRunning ? 'Running…' : 'Run benchmark ↗'}</button>${result ? '<button class="secondary-button" data-action="download-benchmark-csv" type="button">Download raw CSV</button>' : ''}<button class="secondary-button" data-action="export-report" type="button">Export report</button></div></div>
-      <div class="panel-card spotlight warning-card"><div class="panel-heading"><div><p class="eyebrow">METHODOLOGY</p><h2>Not an apples-to-apples comparison</h2></div><span class="status-tag">READ FIRST</span></div><p class="panel-note">${escapeHtml(BENCHMARK_METHODOLOGY)} The production protocol uses X25519 and ML-KEM-768 together (hybrid), so its cost is roughly the sum, not a choice between them.</p></div>
-      ${state.benchmarkRunning ? `<div class="panel-card spotlight"><div class="benchmark-progress"><div class="spinner"></div><div><strong id="benchmarkProgressText">Running ${state.benchmarkProgress}%</strong><p>Executing real cryptographic operations.</p><progress id="benchmarkProgressBar" class="research-progress progress-track" max="100" value="${state.benchmarkProgress}"></progress></div></div></div>` : ''}
+      <div class="tool-heading"><div><p class="eyebrow">REPRODUCIBLE CLIENT-SIDE EXPERIMENT</p><h1>Benchmark Lab</h1><p>Measure ML-KEM-768 and an X25519 baseline in this browser. Read the methodology note: the two run in different implementation environments.</p></div><div class="heading-actions"><label class="sample-control">Samples <input id="benchmarkIterations" type="number" min="20" max="500" step="10" value="${result?.sampleCount ?? 100}" ${state.benchmarkRunning ? 'disabled' : ''}></label><button id="runBenchmarks" class="pill-button" data-variant="primary" type="button" ${state.benchmarkRunning ? 'disabled' : ''}>${state.benchmarkRunning ? 'Running…' : 'Run benchmark'}</button>${result ? '<button class="pill-button" data-action="download-benchmark-csv" type="button">Download raw CSV</button>' : ''}<button class="pill-button" data-action="export-report" type="button">Export report</button></div></div>
+      <div class="panel-card warning-card"><div class="panel-heading"><div><p class="eyebrow">METHODOLOGY</p><h2>Not an apples-to-apples comparison</h2></div><span class="status-tag">READ FIRST</span></div><p class="panel-note">${escapeHtml(BENCHMARK_METHODOLOGY)} The production protocol uses X25519 and ML-KEM-768 together (hybrid), so its cost is roughly the sum, not a choice between them.</p></div>
+      ${state.benchmarkRunning ? `<div class="panel-card"><div class="benchmark-progress"><div class="spinner"></div><div><strong id="benchmarkProgressText">Running ${state.benchmarkProgress}%</strong><p>Executing real cryptographic operations.</p><progress id="benchmarkProgressBar" class="research-progress progress-track" max="100" value="${state.benchmarkProgress}"></progress></div></div></div>` : ''}
       ${result ? `<div class="benchmark-summary"><div><span>Samples per operation</span><strong>${result.sampleCount}</strong></div><div><span>Warm-up samples</span><strong>${result.warmupCount}</strong></div><div><span>Payload</span><strong>${formatBytes(result.payloadBytes)}</strong></div><div><span>Completed at</span><strong>${escapeHtml(new Date(result.completedAt).toLocaleString())}</strong></div><div><span>X25519 support</span><strong>${result.x25519Supported ? 'Available' : 'Not available'}</strong></div></div>` : ''}
       ${sizeCards}
-      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">KEY ESTABLISHMENT</p><h2>Median per-exchange time</h2></div><span class="status-tag">LIVE RESULTS</span></div>${chart || '<div class="event-empty">Run the benchmark to generate measured results.</div>'}</div>
-      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">STATISTICAL SUMMARY</p><h2>Measurements per operation</h2></div><span class="status-tag">MEAN / MEDIAN / P95 / SD</span></div>${table}</div>
+      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">KEY ESTABLISHMENT</p><h2>Median per-exchange time</h2></div><span class="status-tag">LIVE RESULTS</span></div>${chart || '<div class="event-empty">Run the benchmark to generate measured results.</div>'}</div>
+      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">STATISTICAL SUMMARY</p><h2>Measurements per operation</h2></div><span class="status-tag">MEAN / MEDIAN / P95 / SD</span></div>${table}</div>
       <p class="disclaimer-line">Results are device/browser-specific. Raw samples contain timings and byte lengths only.</p>
     </main>`;
 }
@@ -904,9 +822,9 @@ function renderSecurityTestsView() {
   const failed = results.filter((test) => test.status === 'FAIL').length;
   return `
     <main class="tool-page">
-      <div class="tool-heading"><div><p class="eyebrow">ATTACKS ON REAL ENVELOPES</p><h1>Security Tests</h1><p>These tests call the same encryptEnvelope / openEnvelope / vault functions the chat uses, on disposable identities. A PASS means the attack was rejected as expected; it does not certify the application.</p></div><div class="heading-actions"><button id="runSecurityTests" class="primary-button" type="button" ${state.securityTestsRunning ? 'disabled' : ''}>${state.securityTestsRunning ? 'Running tests…' : 'Run security tests ↗'}</button><button class="secondary-button" data-action="export-report" type="button">Export report</button></div></div>
-      <div class="metric-grid"><div class="metric-card spotlight"><span>Passed</span><strong>${passed}</strong><small>Attack rejected as expected</small></div><div class="metric-card spotlight"><span>Failed</span><strong>${failed}</strong><small>Unexpected behaviour</small></div><div class="metric-card spotlight"><span>Test material</span><strong>Disposable</strong><small>No account keys or messages used</small></div><div class="metric-card spotlight"><span>Server path</span><strong>npm test</strong><small>Relay attacks run in the automated suite</small></div></div>
-      <div class="panel-card spotlight"><div class="panel-heading"><div><p class="eyebrow">OBSERVED RESULTS</p><h2>Execution results</h2></div><span class="status-tag">${results.length} TESTS</span></div>${rows}</div>
+      <div class="tool-heading"><div><p class="eyebrow">ATTACKS ON REAL ENVELOPES</p><h1>Security Tests</h1><p>These tests call the same encryptEnvelope / openEnvelope / vault functions the chat uses, on disposable identities. A PASS means the attack was rejected as expected; it does not certify the application.</p></div><div class="heading-actions"><button id="runSecurityTests" class="pill-button" data-variant="primary" type="button" ${state.securityTestsRunning ? 'disabled' : ''}>${state.securityTestsRunning ? 'Running tests…' : 'Run security tests'}</button><button class="pill-button" data-action="export-report" type="button">Export report</button></div></div>
+      <div class="metric-grid"><div class="metric-card"><span>Passed</span><strong>${passed}</strong><small>Attack rejected as expected</small></div><div class="metric-card"><span>Failed</span><strong>${failed}</strong><small>Unexpected behaviour</small></div><div class="metric-card"><span>Test material</span><strong>Disposable</strong><small>No account keys or messages used</small></div><div class="metric-card"><span>Server path</span><strong>npm test</strong><small>Relay attacks run in the automated suite</small></div></div>
+      <div class="panel-card"><div class="panel-heading"><div><p class="eyebrow">OBSERVED RESULTS</p><h2>Execution results</h2></div><span class="status-tag">${results.length} TESTS</span></div>${rows}</div>
     </main>`;
 }
 
@@ -1041,15 +959,14 @@ function renderApp() {
   const nav = [['chat', 'Messages'], ['trace', 'Crypto Trace'], ['benchmark', 'Benchmark Lab'], ['tests', 'Security Tests'], ['account', 'Account']];
   root.innerHTML = `
     <div class="app-shell ${entering ? 'view-enter' : ''}" data-screen="${state.view}">
-      ${backdrop()}
-      <header class="topbar glass">
-        <div class="brand">${brandMark()}<span class="wordmark">QuantumSafe<em>.</em></span></div>
-        <nav class="main-nav" aria-label="Application sections">${nav.map(([view, label]) => `<button class="nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" type="button" ${state.view === view ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
-        <div class="topbar-right"><div class="connection-pill ${statusClass}" role="status"><i></i><span>${escapeHtml(state.status)}</span></div><div class="account-chip">${avatar(state.me, 'small')}<span>${escapeHtml(state.me)}</span></div><button id="logoutButton" class="logout-button" type="button" aria-label="Log out">${ICONS.logout}<span>Log out</span></button></div>
+      <header class="topbar">
+        ${logotype()}
+        <nav class="main-nav" aria-label="Application sections">${nav.map(([view, label]) => `<button class="nav-pill nav-item ${state.view === view ? 'active' : ''}" data-view="${view}" type="button" ${state.view === view ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
+        <div class="topbar-right"><div class="connection-pill status-chip" role="status"><i class="dot ${statusClass === 'neutral' ? '' : statusClass}"></i><span>${escapeHtml(state.status)}</span></div><div class="account-chip">${avatar(state.me, 'small')}<span>${escapeHtml(state.me)}</span></div><button id="logoutButton" class="round-button" type="button" aria-label="Log out">${ICONS.logout}</button></div>
       </header>
       ${renderView()}
-      <footer class="statusbar mono">
-        <span class="${connected ? 'ok' : ''}"><i class="pulse-dot ${connected ? 'good' : statusClass === 'bad' ? 'bad' : ''}"></i>${connected ? 'Encrypted relay link active' : escapeHtml(state.status)}</span>
+      <footer class="statusbar">
+        <span class="${connected ? 'ok' : ''}"><i class="dot ${connected ? 'good' : statusClass === 'bad' ? 'bad' : ''}"></i>${connected ? 'Encrypted relay link active' : escapeHtml(state.status)}</span>
         <span>${online} of ${state.users.length} contacts online</span>
         <span class="hide-sm">PQXDH · ML-KEM-768 · ML-DSA-65</span>
         <span class="hide-sm">Research prototype · not independently audited</span>
@@ -1063,7 +980,6 @@ function renderApp() {
     renderApp();
   }));
   bindView();
-  mountPersistent();
   const list = root.querySelector('.contact-list');
   if (list) list.scrollTop = contactScroll;
   const page = root.querySelector('.tool-page');
@@ -1081,7 +997,6 @@ function renderApp() {
 }
 
 async function start() {
-  installSpotlight();
   // A server session cookie may survive a reload, but the vault key does not: ask for the password again.
   let message = '';
   let username = '';
@@ -1090,10 +1005,26 @@ async function start() {
     ({ username } = response.ok ? await response.json() : {});
     if (username) message = 'Enter your password to unlock your encrypted keys on this device.';
   } catch { /* offline or no session */ }
-  showAuth(message, username ?? '');
-  if (!portalAlreadySeen()) {
-    await runPortal({ behind: root, onEnter: () => root.querySelector('#username')?.focus({ preventScroll: true }) });
-  }
+  if (username || location.hash === '#signin') showAuth(message, username ?? '');
+  else showLanding();
+
+  // Signed-out routing: #signin opens sign-in, anything else returns to the landing page.
+  // "Create account" links carry data-mode-link so sign-in opens on the right tab.
+  let pendingMode = 'login';
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[href="#signin"]');
+    if (link) pendingMode = link.dataset.modeLink ?? 'login';
+  });
+  window.addEventListener('hashchange', () => {
+    if (state.me) return;
+    if (location.hash === '#signin') {
+      showAuth('', '', pendingMode);
+      pendingMode = 'login';
+      root.querySelector('#username')?.focus({ preventScroll: true });
+    } else if (!leaveLanding && !root.querySelector('.site')) {
+      showLanding();
+    }
+  });
 }
 
 start();

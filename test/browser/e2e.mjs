@@ -56,9 +56,9 @@ async function newUser(name) {
   page.on('pageerror', (error) => problems.push(`[${name}] pageerror ${error.message}`));
   page.on('request', (request) => outbound.push({ who: name, url: request.url(), body: request.postData() ?? '' }));
   await page.goto(ORIGIN);
-  // First visit in a browser session shows the letter-portal intro; enter through it.
-  await page.click('#portalEnter');
-  await page.waitForSelector('.portal', { state: 'detached', timeout: 15000 });
+  // Signed-out visitors land on the marketing page; "Open the app" leads to sign-in.
+  await page.click('#heroCta');
+  await page.waitForSelector('#username', { timeout: 15000 });
   return { context, page };
 }
 

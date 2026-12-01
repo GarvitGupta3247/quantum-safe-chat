@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
 // LAN mode must use HTTPS because the app uses browser Web Crypto APIs.
@@ -13,6 +14,7 @@ const https = lanHttps
   : undefined;
 
 export default defineConfig({
+  plugins: [tailwindcss()],
   build: {
     // Never inline assets as data: URIs; the production CSP only allows same-origin fonts/scripts.
     assetsInlineLimit: 0,
