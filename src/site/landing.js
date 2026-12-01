@@ -26,6 +26,10 @@ const TONE = {
 
 const pad = 'px-16 py-96 md:px-24 lg:px-40 lg:py-160';
 const eyebrow = 'text-18 font-medium uppercase leading-100';
+// Orange scribble that draws in behind a nav pill's label on hover.
+const scribble = '<svg class="nav-scribble" viewBox="0 0 80 36" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 24 C 10 6, 18 8, 20 18 S 30 34, 38 16 S 52 2, 56 18 S 70 32, 76 10"/></svg>';
+const navPill = (item) => `<a href="${item.href}" class="nav-pill">${scribble}<span class="nav-pill-label">${esc(item.label)}</span></a>`;
+
 const arrow = (cls = 'cta-icon') => `<svg viewBox="0 0 16 16" aria-hidden="true" class="${cls}"><path d="M4 12 12 4M6 4h6v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 export function cta(label, { href = '#signin', id = '', size = '', tag = 'a', type = 'button' } = {}) {
@@ -47,10 +51,10 @@ function marquee(label, items, { cls = '', speed = 'normal' } = {}) {
 // ---------------------------------------------------------------------------------------------
 function navMarkup() {
   return `
-  <header class="nav-enter fixed inset-x-0 top-0 z-30 px-16 pt-16 md:px-24 lg:px-40">
+  <header class="nav-enter fixed inset-x-0 top-0 z-30 px-16 pt-20 md:px-24 lg:px-20">
     <div class="flex items-center justify-between gap-16">
-      <nav aria-label="Primary" class="hidden gap-8 lg:flex">${nav.slice(0, 2).map((item) => `<a href="${item.href}" class="nav-pill">${esc(item.label)}</a>`).join('')}</nav>
-      <a href="#top" class="logotype max-lg:rounded-pill max-lg:bg-off-white max-lg:px-16 max-lg:py-12 lg:absolute lg:left-1/2 lg:-translate-x-1/2">${esc(site.name)}</a>
+      <nav aria-label="Primary" class="hidden gap-8 lg:flex">${nav.slice(0, 2).map(navPill).join('')}</nav>
+      <a href="#top" class="logotype nav-logo lg:absolute lg:left-1/2 lg:-translate-x-1/2">${esc(site.name)}</a>
       <div class="hidden items-center gap-24 lg:flex">
         <p class="text-14 font-medium leading-120">${esc(site.status[0])}<br />${esc(site.status[1])}</p>
         ${cta('Open the app')}
@@ -82,7 +86,7 @@ function heroMarkup() {
       </div>
       <div class="fade-up relative z-10 mt-32 flex flex-wrap items-center justify-center gap-16 md:mt-48 ${D[560]}">
         ${cta('Open the app', { id: 'heroCta', size: 'lg' })}
-        <a href="#how" class="nav-pill">How it works</a>
+        ${navPill({ href: '#how', label: 'How it works' })}
       </div>
       <div class="hero-scene fade-up ${D[300]}" aria-hidden="true">
         <svg viewBox="0 0 1440 640" preserveAspectRatio="xMidYMax slice" class="feature-art hero-art">

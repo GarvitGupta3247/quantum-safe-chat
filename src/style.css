@@ -224,9 +224,15 @@
 .feature-link:active, .contact:active { transform: scale(0.98); }
 
 .nav-pill {
-  display: inline-flex; align-items: center; height: var(--spacing-32); padding-inline: var(--spacing-16);
+  position: relative; isolation: isolate; display: inline-flex; align-items: center; height: var(--spacing-32); padding-inline: var(--spacing-20);
   border-radius: var(--radius-pill); background-color: var(--color-off-white);
   font-size: var(--text-14); font-weight: 500; line-height: 1.2;
+}
+.nav-pill-label { position: relative; }
+.nav-scribble { position: absolute; inset: 0 var(--spacing-8); z-index: -1; width: calc(100% - var(--spacing-16)); height: 100%; overflow: visible; pointer-events: none; }
+.nav-scribble path {
+  fill: none; stroke: var(--color-signal-orange); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1 2; stroke-dashoffset: 1.1; transition: stroke-dashoffset 300ms var(--ease-out);
 }
 
 /* CTA: hover floods the orange circle across the pill (enter 250ms, exit 200ms). */
@@ -254,10 +260,10 @@
 }
 
 .menu-toggle {
-  position: relative; display: grid; place-items: center; width: var(--spacing-48); height: var(--spacing-48);
-  border: 1.6px solid var(--color-signal-orange); border-radius: var(--radius-toggle); background-color: var(--color-blush);
+  position: relative; display: grid; place-items: center; width: var(--spacing-40); height: var(--spacing-40);
+  border: 2px solid var(--color-signal-orange); border-radius: var(--radius-toggle); background-color: var(--color-blush);
 }
-.menu-toggle i { position: absolute; width: var(--spacing-20); height: 1.6px; background-color: var(--color-ink-black); transition: transform 200ms var(--ease-out); }
+.menu-toggle i { position: absolute; width: var(--spacing-20); height: 3px; border-radius: var(--radius-pill); background-color: var(--color-signal-orange); transition: transform 200ms var(--ease-out); }
 .menu-toggle i:first-child { transform: translateY(calc(var(--spacing-4) * -1)); }
 .menu-toggle i:last-child { transform: translateY(var(--spacing-4)); }
 .menu-toggle[data-open="true"] i:first-child { transform: rotate(45deg); }
@@ -366,7 +372,9 @@ html.intro-lock { overflow: hidden; }
    ========================================================================================== */
 .mono { font-family: var(--font-mono); }
 .eyebrow { font-size: var(--text-12); font-weight: 500; line-height: 1.67; text-transform: uppercase; color: var(--color-ember-ink); }
-.logotype { font-family: var(--font-display); font-size: var(--text-24); font-weight: 700; line-height: 0.8; text-transform: uppercase; color: var(--color-ember-ink); }
+.logotype { font-family: var(--font-display); font-size: var(--text-24); font-weight: 700; line-height: 0.8; text-transform: uppercase; color: var(--color-signal-orange); }
+/* The landing nav's logo: bigger, like the original's 28px-tall wordmark. Logos are exempt from text contrast. */
+.nav-logo { font-size: var(--text-32); }
 
 /* Buttons */
 .pill-button {
@@ -694,6 +702,7 @@ html.intro-lock { overflow: hidden; }
 /* ---- Hover: only on devices with a real pointer ------------------------------------------- */
 @media (hover: hover) and (pointer: fine) {
   .nav-pill:hover:not(.active) { background-color: var(--color-sand); }
+  .nav-pill:hover .nav-scribble path { stroke-dashoffset: 0; transition-duration: 450ms; }
   .cta:hover:not(:disabled) .cta-flood { transform: scale(9); transition-duration: 250ms; }
   .cta:hover:not(:disabled) .cta-label { color: var(--color-ink-black); }
   .cta:hover:not(:disabled) .cta-icon { transform: translate(2px, -2px); }
@@ -722,7 +731,7 @@ html.intro-lock { overflow: hidden; }
   .menu-link, .menu-drawer[data-open="true"] .menu-link { transform: none; opacity: 1; transition: none; }
   .faq-answer, .faq-answer[data-open="true"] { transform: none; }
   .message-row.fresh { transform: none; @starting-style { transform: none; } }
-  .feature-arrow, .cta-icon, .cta-flood { transition-duration: 0ms; }
+  .feature-arrow, .cta-icon, .cta-flood, .nav-scribble path { transition-duration: 0ms; }
   .feature-brush { stroke-dashoffset: 0; }
   .art-alt { opacity: 0; transition: opacity 200ms ease; }
   .feature-link:hover .art-alt, .feature-link:focus-visible .art-alt { opacity: 1; }
