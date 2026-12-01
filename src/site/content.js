@@ -37,13 +37,14 @@ export const algorithms = [
 export const features = {
   eyebrow: 'What it does',
   heading: 'Built in',
+  // tone = the card's paper colour; href = where the card leads.
   items: [
-    { glyph: 'PQ', title: 'Post-quantum handshake', caption: 'PQXDH: X25519 + ML-KEM-768', tone: 'signal' },
-    { glyph: 'Sg', title: 'Hybrid signatures', caption: 'Ed25519 + ML-DSA-65 on every message', tone: 'ink' },
-    { glyph: 'Pw', title: 'Password-blind login', caption: 'OPAQUE + Argon2id', tone: 'blush' },
-    { glyph: 'Fs', title: 'Forward secrecy', caption: 'Double Ratchet: a new key per message', tone: 'sand' },
-    { glyph: '60', title: 'Safety numbers', caption: 'Compare 60 digits to catch a key swap', tone: 'off' },
-    { glyph: 'Lb', title: 'Research lab', caption: 'Live crypto trace, benchmarks, attack tests', tone: 'ember' },
+    { glyph: 'PQ', title: 'Post-quantum handshake', caption: 'PQXDH: X25519 + ML-KEM-768', tone: 'blush', href: '#how' },
+    { glyph: 'Sg', title: 'Hybrid signatures', caption: 'Ed25519 + ML-DSA-65 on every message', tone: 'sand', href: '#how' },
+    { glyph: 'Pw', title: 'Password-blind login', caption: 'OPAQUE + Argon2id', tone: 'off', href: '#how' },
+    { glyph: 'Fs', title: 'Forward secrecy', caption: 'Double Ratchet: a new key per message', tone: 'blush', href: '#how' },
+    { glyph: '60', title: 'Safety numbers', caption: 'Compare 60 digits to catch a key swap', tone: 'sand', href: '#faq' },
+    { glyph: 'Lb', title: 'Research lab', caption: 'Live crypto trace, benchmarks, attack tests', tone: 'off', href: '#signin' },
   ],
   stack: ['Only', 'you', 'and', 'them', 'can', 'read', 'it.'],
   pills: ['Not the server', 'Not the operator', 'Not later'],
@@ -91,6 +92,9 @@ export const faq = {
     { q: 'What is a safety number?', a: 'A 60-digit number you and your contact compare in person or over another channel. If both match, nobody swapped your keys.' },
   ],
 };
+
+// The intro loader's wordmark.
+export const intro = { word: 'QuantumSafe' };
 
 export const footer = {
   heading: ['Say it', 'privately.'],

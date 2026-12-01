@@ -133,9 +133,9 @@ const logotype = (href = '') => (href ? `<a href="${href}" class="logotype">Quan
 // Signed-out visitors see the landing page; #signin (or any "Open the app" link) shows sign-in.
 let leaveLanding = null;
 
-function showLanding() {
+function showLanding({ intro = false } = {}) {
   leaveLanding?.();
-  leaveLanding = renderLanding(root);
+  leaveLanding = renderLanding(root, { intro: intro && (!location.hash || location.hash === '#top') });
   if (location.hash && location.hash !== '#top') root.querySelector(location.hash)?.scrollIntoView();
   else window.scrollTo(0, 0);
 }
@@ -1006,7 +1006,7 @@ async function start() {
     if (username) message = 'Enter your password to unlock your encrypted keys on this device.';
   } catch { /* offline or no session */ }
   if (username || location.hash === '#signin') showAuth(message, username ?? '');
-  else showLanding();
+  else showLanding({ intro: true }); // the intro loader plays on a fresh visit only
 
   // Signed-out routing: #signin opens sign-in, anything else returns to the landing page.
   // "Create account" links carry data-mode-link so sign-in opens on the right tab.

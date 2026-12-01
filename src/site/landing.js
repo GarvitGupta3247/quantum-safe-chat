@@ -1,9 +1,10 @@
-// The public landing page, built on the two26-reference design system (DESIGN.md). Rendered as
-// markup plus a few small behaviours: entrances on scroll, read-as-you-scroll text, the drawing
-// path, the development-cycle ribbon, the mobile menu and the FAQ.
+// The public landing page, built on the two26 design system (DESIGN.md). Rendered as markup plus a
+// few small behaviours: the intro loader, entrances on scroll, read-as-you-scroll text, the feature
+// cards' scroll reveal, the drawing path, the development-cycle ribbon, the mobile menu and the FAQ.
 // CSP note: no style attributes. Stagger delays are literal Tailwind classes ([--d:120ms]) so
 // Tailwind can see them; scroll-linked values are written through the CSSOM.
-import { about, algorithms, cycle, faq, features, footer, hero, how, nav, site } from './content.js';
+import { about, algorithms, cycle, faq, features, footer, hero, how, intro, nav, site } from './content.js';
+import { art } from './art.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -105,6 +106,9 @@ function showcaseMarkup() {
   return `<section aria-label="The algorithms inside" class="bg-cream pb-96 lg:pb-160">${marquee('The algorithms inside: ' + algorithms.map((a) => a.name).join(', '), slides, { speed: 'slow' })}</section>`;
 }
 
+// The hover brush: a zigzag stroke that, drawn wide, paints the whole 400x500 card.
+const BRUSH = 'M-60 40 C 120 -20, 280 60, 460 0 C 300 150, 100 110, -60 200 C 120 250, 280 200, 460 240 C 300 380, 100 340, -60 430 C 120 500, 280 470, 460 520';
+
 function featuresMarkup() {
   const place = ['md:absolute md:left-1/12 md:top-1/4 md:-rotate-6', 'md:absolute md:right-1/12 md:top-1/2 md:rotate-6', 'md:absolute md:bottom-1/4 md:left-1/6 md:rotate-3'];
   return `
@@ -113,18 +117,32 @@ function featuresMarkup() {
       ${eyebrowEl(features.eyebrow)}
       <h2 class="font-headline text-52 uppercase leading-85 md:text-100">${maskLines([features.heading])}</h2>
     </div>
-    <ul data-reveal class="grid gap-40 md:grid-cols-2 md:gap-32 lg:grid-cols-3">
-      ${features.items.map((item, i) => `
-      <li class="fade-up ${D[[0, 70, 120, 160, 190, 210][i]]}">
-        <div class="grid aspect-4/3 place-items-center rounded-card ${TONE[item.tone]}"><span class="font-display text-80 font-bold uppercase leading-80" aria-hidden="true">${esc(item.glyph)}</span></div>
-        <div class="mt-16 flex items-center gap-12">
-          <span class="grid size-40 shrink-0 place-items-center rounded-badge bg-off-white font-headline text-18 leading-100 text-ember-ink" aria-hidden="true">${i + 1}</span>
-          <div class="min-w-0">
-            <h3 class="font-headline text-24 font-medium uppercase leading-100 text-ink-black">${esc(item.title)}</h3>
-            <p class="mt-8 text-14 font-medium uppercase leading-120 text-ember-ink">${esc(item.caption)}</p>
+    <ul class="grid gap-40 md:grid-cols-2 md:gap-32 lg:grid-cols-3">
+      ${features.items.map((item, i) => {
+        const drawing = art[i]();
+        return `
+      <li data-reveal>
+        <a href="${item.href}" class="feature-link" data-tone="${item.tone}">
+          <div class="feature-clip" data-feature-clip>
+            <div class="feature-media" data-feature-media>
+              <svg viewBox="0 0 400 500" class="feature-art" aria-hidden="true">
+                <defs><mask id="feature-brush-${i}" maskUnits="userSpaceOnUse" x="-100" y="-100" width="600" height="700"><path class="feature-brush" pathLength="1" d="${BRUSH}"/></mask></defs>
+                <g class="art-base">${drawing}</g>
+                <g class="art-alt" mask="url(#feature-brush-${i})">${drawing}</g>
+              </svg>
+            </div>
           </div>
-        </div>
-      </li>`).join('')}
+          <div class="fade-up mt-16 flex items-center gap-12 ${D[120]}">
+            <span class="grid size-48 shrink-0 place-items-center rounded-badge bg-signal-orange font-headline text-18 leading-100 text-ink-black" aria-hidden="true">${esc(item.glyph)}</span>
+            <div class="min-w-0 flex-1">
+              <h3 class="font-headline text-24 font-medium uppercase leading-100 text-ink-black">${esc(item.title)}</h3>
+              <p class="mt-8 text-14 font-medium uppercase leading-120 text-ember-ink">${esc(item.caption)}</p>
+            </div>
+            <span class="feature-arrow grid size-40 shrink-0 place-items-center rounded-circle bg-signal-orange text-ink-black" aria-hidden="true">${arrow('size-16')}</span>
+          </div>
+        </a>
+      </li>`;
+      }).join('')}
     </ul>
     <div data-reveal class="relative mt-96 flex flex-col items-center gap-40 text-center lg:mt-160">
       <p class="font-headline text-52 uppercase leading-85 tracking-stack md:text-80">${maskLines(features.stack, [0, 60, 110, 150, 180, 200, 215])}</p>
@@ -225,10 +243,83 @@ function footerMarkup() {
 }
 
 // ---------------------------------------------------------------------------------------------
-/** Renders the landing page into `root`; returns a cleanup function. */
-export function renderLanding(root) {
+// Intro loader: an orange ribbon snakes in and draws the speech-bubble mark, the keyhole and the
+// wordmark pop in, then a blush sweep and an orange sweep wipe away to reveal the page. Plays on
+// a fresh load of the landing page only; a click or key press skips ahead to the wipe.
+const MARK_BUBBLE = 'M370 391 V 289.6 A 93.6 93.6 0 0 1 463.6 196 H 536.4 A 93.6 93.6 0 0 1 630 289.6 V 310.4 A 93.6 93.6 0 0 1 536.4 404 H 383 A 13 13 0 0 1 370 391 Z';
+const MARK_RIBBON = 'M-60 440 C 60 320, 150 540, 240 446 S 330 330, 370 391';
+
+function introMarkup() {
+  const letters = [...intro.word].map((ch) => `<span class="intro-letter">${esc(ch)}</span>`).join('');
+  return `
+  <div class="intro" data-intro aria-hidden="true">
+    <svg class="intro-wipe" viewBox="0 0 1500 1093" preserveAspectRatio="xMidYMid slice">
+      <path data-wipe="orange" pathLength="1" class="stroke-signal-orange" d="M1500 0C687.4 32 767.5 1069.1 0 1093"/>
+      <path data-wipe="blush" pathLength="1" class="stroke-hero-blush" d="M0 0C812.6 32 732.5 1069.1 1500 1093"/>
+    </svg>
+    <div class="intro-logo" data-intro-logo>
+      <svg class="intro-mark" viewBox="180 150 640 300">
+        <path data-ribbon pathLength="1" class="intro-stroke" d="${MARK_RIBBON}"/>
+        <path data-bubble-fill class="fill-signal-orange" d="${MARK_BUBBLE}"/>
+        <path data-bubble pathLength="1" class="intro-stroke" d="${MARK_BUBBLE}"/>
+        <g data-keyhole class="intro-keyhole fill-cream"><circle cx="500" cy="276.6" r="28.6"/><path d="M488.3 291.8 H 511.7 L 519.5 339 Q 519.5 346.8 511.7 346.8 H 488.3 Q 480.5 346.8 480.5 339 Z"/></g>
+      </svg>
+      <p class="intro-word whitespace-nowrap font-display text-32 font-bold uppercase leading-80 text-ember-ink md:text-80">${letters}</p>
+    </div>
+  </div>`;
+}
+
+/** Plays the intro inside `host`; resolves when the page is revealed. */
+function playIntro(host) {
+  host.insertAdjacentHTML('beforeend', introMarkup());
+  const el = host.querySelector('[data-intro]');
+  const $ = (sel) => el.querySelector(sel);
+  const ease = { out: 'cubic-bezier(0.23, 1, 0.32, 1)', inOut: 'cubic-bezier(0.45, 0, 0.55, 1)', back: 'cubic-bezier(0.34, 1.7, 0.64, 1)' };
+  const at = (node, keyframes, delay, duration, easing = ease.out) => node.animate(keyframes, { delay, duration, easing, fill: 'both' });
+  document.documentElement.classList.add('intro-lock');
+
+  const logo = [
+    at($('[data-ribbon]'), [{ strokeDasharray: '0.16 2', strokeDashoffset: 0.16, strokeWidth: 0 }, { strokeWidth: 16, offset: 0.3 }, { strokeDasharray: '0.16 2', strokeDashoffset: -0.84, strokeWidth: 16 }], 150, 900, ease.inOut),
+    at($('[data-ribbon]'), [{ opacity: 1 }, { opacity: 0 }], 1000, 120),
+    at($('[data-bubble]'), [{ strokeDasharray: '1 1', strokeDashoffset: 1 }, { strokeDasharray: '1 1', strokeDashoffset: 0 }], 900, 650),
+    at($('[data-bubble-fill]'), [{ opacity: 0 }, { opacity: 1 }], 1450, 220),
+    at($('[data-keyhole]'), [{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'scale(1)' }], 1500, 520, ease.back),
+    ...[...el.querySelectorAll('.intro-letter')].map((letter, i) => at(letter, [{ opacity: 0, transform: 'translateY(40%) scale(0.6) rotate(-10deg)' }, { opacity: 1, transform: 'none' }], 1560 + i * 40, 480, ease.back)),
+  ];
+
+  return new Promise((resolve) => {
+    let leaving = false;
+    const leave = (hold = 0) => {
+      if (leaving) return;
+      leaving = true;
+      el.removeEventListener('pointerdown', skip);
+      window.removeEventListener('keydown', skip);
+      logo.forEach((animation) => animation.finish());
+      const sweep = (path, x, delay) => at(path, [
+        { strokeDasharray: '1 1', strokeDashoffset: 0, strokeWidth: 3000, transform: 'translate(0px, 0px)' },
+        { strokeDasharray: '1 1', strokeDashoffset: -0.5, strokeWidth: 1000, transform: `translate(${x}px, 1800px)` },
+      ], delay, 650, ease.inOut);
+      at($('[data-intro-logo]'), [{ opacity: 1 }, { opacity: 0 }], hold + 260, 150);
+      sweep($('[data-wipe="blush"]'), 900, hold + 130);
+      sweep($('[data-wipe="orange"]'), -900, hold + 290).finished.then(() => {
+        el.remove();
+        document.documentElement.classList.remove('intro-lock');
+        resolve();
+      });
+    };
+    const skip = () => leave(0);
+    Promise.all(logo.map((animation) => animation.finished)).then(() => leave(200), () => {});
+    el.addEventListener('pointerdown', skip);
+    window.addEventListener('keydown', skip);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+/** Renders the landing page into `root`; returns a cleanup function. `intro` plays the loader. */
+export function renderLanding(root, { intro: withIntro = false } = {}) {
   root.innerHTML = `<div class="site">${navMarkup()}<main>${heroMarkup()}${aboutMarkup()}${showcaseMarkup()}${featuresMarkup()}${howMarkup()}${cycleMarkup()}${faqMarkup()}</main>${footerMarkup()}</div>`;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ready = withIntro && !reduced ? playIntro(root.querySelector('.site')) : Promise.resolve();
   const cleanups = [];
   const updaters = [];
 
@@ -241,7 +332,7 @@ export function renderLanding(root) {
     }
   }, { rootMargin: '0px 0px -12% 0px' });
   root.querySelectorAll('[data-reveal]').forEach((el) => {
-    if (el.dataset.reveal === 'hero') requestAnimationFrame(() => { el.dataset.inview = 'true'; });
+    if (el.dataset.reveal === 'hero') ready.then(() => requestAnimationFrame(() => { el.dataset.inview = 'true'; }));
     else observer.observe(el);
   });
   cleanups.push(() => observer.disconnect());
@@ -263,6 +354,22 @@ export function renderLanding(root) {
       spans.forEach((span, i) => { span.dataset.lit = String(i < lit); });
     });
   }
+
+  // Feature cards: the picture opens out of a small clip and settles from a tilt as it scrolls in.
+  const cards = [...root.querySelectorAll('[data-feature-clip]')].map((clip) => ({ clip, media: clip.querySelector('[data-feature-media]'), last: -1 }));
+  if (!reduced) updaters.push(() => {
+    const vh = window.innerHeight;
+    for (const card of cards) {
+      const top = card.clip.getBoundingClientRect().top;
+      const raw = Math.min(1, Math.max(0, (vh * 0.98 - top) / (vh * 0.6)));
+      const q = Math.round((1 - (1 - raw) ** 3) * 1000) / 1000;
+      if (q === card.last) continue;
+      card.last = q;
+      const rest = 1 - q;
+      card.clip.style.clipPath = q === 1 ? '' : `inset(${(42.5 * rest).toFixed(2)}% round ${Math.round(16 + 20 * rest)}px)`;
+      card.media.style.transform = q === 1 ? '' : `perspective(1000px) rotateX(${(22 * rest).toFixed(2)}deg) rotateZ(${(-6 * rest).toFixed(2)}deg) scale(${(1 + 0.4 * rest).toFixed(3)})`;
+    }
+  });
 
   // The orange path through "How it works", drawn by scroll position.
   const path = root.querySelector('[data-service-path]');
