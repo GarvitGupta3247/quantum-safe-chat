@@ -14,7 +14,7 @@ export const nav = [
 ];
 
 export const hero = {
-  lines: ['Messages', 'quantum', "can't read"],
+  lines: ['Messages quantum', "can't read"],
   pills: ['End-to-end encrypted', 'Post-quantum keys', 'Open research'],
   marquee: ['ML-KEM-768', 'ML-DSA-65', 'OPAQUE', 'Double Ratchet', 'X25519', 'Ed25519', 'AES-256-GCM'],
 };

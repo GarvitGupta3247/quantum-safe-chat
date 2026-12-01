@@ -112,3 +112,62 @@ export const art = [
       <path class="a-line" d="M156 236 H 244"/>
       ${[[176, 404, 9], [222, 392, 13], [196, 322, 7], [210, 280, 6]].map(([x, y, r]) => `<circle class="a-paper a-line" cx="${x}" cy="${y}" r="${r}"/>`).join('')}`,
 ];
+
+// ---------------------------------------------------------------------------------------------
+// Hero scene (1440×640): two speech-bubble characters walk in place carrying the signs "QUANTUM"
+// and "SAFE"; an atom in the corner squints through a magnifier and a sealed envelope flies past.
+// Legs and bodies carry classes the CSS walk cycle animates.
+
+/** Speech-bubble body w×h with its bottom-left corner square, top-left at (x, y). */
+function bubbleBody(x, y, w, h) {
+  const r = Math.min(w, h) * 0.42;
+  const s = 10;
+  return `M ${x + r} ${y} H ${x + w - r} A ${r} ${r} 0 0 1 ${x + w} ${y + r} V ${y + h - r} A ${r} ${r} 0 0 1 ${x + w - r} ${y + h} `
+    + `H ${x + s} A ${s} ${s} 0 0 1 ${x} ${y + h - s} V ${y + r} A ${r} ${r} 0 0 1 ${x + r} ${y} Z`;
+}
+
+/** A walking bubble character, feet at the origin. `lead` offsets its step so the two never sync. */
+function walker({ x, body, sign, word, lean, lead }) {
+  const legs = [[-34, 'hero-leg-a'], [34, 'hero-leg-b']].map(([lx, cls]) => `
+      <g class="hero-leg ${cls}"><path class="a-line hero-limb" d="M${lx} -236 L ${lx} -24"/><path class="a-ink" d="M${lx - 6} -30 h 44 a 16 16 0 0 1 0 32 h -44 z"/></g>`).join('');
+  return `
+    <g transform="translate(${x} 632)" class="hero-walker ${lead}">
+      ${legs}
+      <g class="hero-bob">
+        <path class="${body} a-line" d="${bubbleBody(-118, -430, 236, 210)}"/>
+        <circle class="a-ink" cx="-30" cy="-350" r="8"/><circle class="a-ink" cx="34" cy="-350" r="8"/>
+        <path class="a-line" d="M-26 -312 Q 4 -290 34 -312"/>
+        <g transform="rotate(${lean} 0 -196)">
+          <rect class="${sign} a-line" x="-176" y="-262" width="352" height="132" rx="6"/>
+          <text class="hero-sign-text" x="0" y="-168" text-anchor="middle" textLength="300" lengthAdjust="spacingAndGlyphs">${word}</text>
+        </g>
+        <path class="a-line" d="M-118 -300 C -150 -270, -168 -240, -150 -212 M 118 -300 C 150 -270, 168 -240, 150 -212"/>
+        <circle class="a-paper a-line" cx="-150" cy="-206" r="14"/><circle class="a-paper a-line" cx="150" cy="-206" r="14"/>
+      </g>
+    </g>`;
+}
+
+export function heroScene() {
+  return `
+    <g class="hero-ground"><path class="a-line" d="M60 634 H 1380" stroke-dasharray="2 22"/></g>
+    ${walker({ x: 540, body: 'a-fill', sign: 'a-paper', word: 'QUANTUM', lean: -4, lead: 'hero-lead-a' })}
+    ${walker({ x: 930, body: 'a-paper', sign: 'a-fill', word: 'SAFE', lean: 3, lead: 'hero-lead-b' })}
+    <g class="hero-atom"><g transform="translate(150 470)">
+      <ellipse class="a-line" rx="92" ry="34" transform="rotate(30)"/>
+      <ellipse class="a-line" rx="92" ry="34" transform="rotate(-30)"/>
+      <circle class="a-fill a-line" r="40"/>
+      <path class="a-line" d="M-18 -6 h 12 M 8 -6 h 12"/>
+      <path class="a-line" d="M-12 16 q 12 -8 24 0"/>
+      <circle class="a-paper a-line" cx="92" cy="58" r="34"/>
+      <path class="a-line" d="M116 82 L 150 120"/>
+      <text class="hero-q" x="92" y="70" text-anchor="middle">?</text>
+    </g></g>
+    <g class="hero-plane">
+      <g transform="translate(1250 200) rotate(-12)">
+        <rect class="a-paper a-line" x="-70" y="-46" width="140" height="92" rx="8"/>
+        <path class="a-line" d="M-70 -42 L 0 10 L 70 -42"/>
+        <circle class="a-fill a-line" cy="20" r="18"/>
+        <path class="a-line" d="M-90 -10 h -60 M -96 16 h -40"/>
+      </g>
+    </g>`;
+}

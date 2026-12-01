@@ -4,7 +4,7 @@
 // CSP note: no style attributes. Stagger delays are literal Tailwind classes ([--d:120ms]) so
 // Tailwind can see them; scroll-linked values are written through the CSSOM.
 import { about, algorithms, cycle, faq, features, footer, hero, how, intro, nav, site } from './content.js';
-import { art } from './art.js';
+import { art, heroScene } from './art.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -65,25 +65,32 @@ function navMarkup() {
 }
 
 function heroMarkup() {
-  const place = ['md:absolute md:left-0 md:top-1/4 md:-rotate-6', 'md:absolute md:right-0 md:top-1/2 md:rotate-3', 'md:absolute md:bottom-0 md:left-1/3 md:-rotate-3'];
+  // Like the original: the headline sits right under the nav with tilted pills across it, thick
+  // looping ribbons hang off both edges, and an illustrated scene fills the rest of the screen.
+  const place = ['md:absolute md:left-1/12 md:top-1/3 md:-rotate-6', 'md:absolute md:left-1/2 md:-top-8 md:rotate-3', 'md:absolute md:right-1/12 md:bottom-0 md:-rotate-3'];
   const delays = [420, 500, 560];
   return `
   <section id="top" class="relative overflow-hidden bg-hero-blush">
-    <div data-reveal="hero" class="relative px-16 pt-160 pb-64 md:px-24 lg:min-h-svh lg:px-40 lg:pt-192 lg:pb-96">
-      <svg class="draw-in pointer-events-none absolute -left-1/4 top-1/3 w-1/2 md:-left-1/12 md:w-1/3 lg:w-1/4 ${D[200]}" viewBox="0 0 300 420" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="18" stroke-linecap="round" d="M-20 60 C 120 20, 260 90, 230 190 S 60 300, 110 360 S 280 400, 320 330"/></svg>
-      <svg class="draw-in pointer-events-none absolute -right-1/4 top-1/12 w-1/2 md:-right-1/12 md:w-1/3 lg:w-1/4 ${D[320]}" viewBox="0 0 300 420" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="18" stroke-linecap="round" d="M330 40 C 160 30, 40 120, 90 210 S 280 260, 240 340 S 60 420, -20 380"/></svg>
-      <div class="relative mx-auto w-full md:w-5/6 lg:w-3/4">
-        <h1 class="text-center font-display text-52 font-bold uppercase leading-80 text-ember-ink md:text-100 lg:text-128">${maskLines(hero.lines)}</h1>
-        <ul class="mt-32 flex flex-wrap justify-center gap-8 md:mt-0" aria-label="About QuantumSafe Chat">
+    <div data-reveal="hero" class="relative pt-96 lg:pt-96">
+      <svg class="draw-in hero-loop pointer-events-none absolute -left-48 top-1/3 w-1/3 md:w-1/6 ${D[200]}" viewBox="0 0 220 520" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M-40 30 C 120 20, 200 150, 150 250 C 110 330, 10 320, 30 250 C 50 180, 200 200, 190 330 C 180 440, 80 500, -40 500"/></svg>
+      <svg class="draw-in hero-loop pointer-events-none absolute -right-48 top-1/12 w-1/3 md:w-1/5 ${D[320]}" viewBox="0 0 300 420" fill="none" aria-hidden="true"><path pathLength="1" class="stroke-signal-orange" stroke-width="22" stroke-linecap="round" d="M340 40 C 180 10, 60 90, 70 200 C 80 300, 220 330, 250 240 C 280 150, 160 110, 110 190 C 60 270, 130 390, 340 400"/></svg>
+      <div class="relative z-10 mx-auto w-full px-16 lg:w-11/12">
+        <h1 class="text-center font-display text-52 font-bold uppercase leading-80 text-ember-ink md:text-80 lg:text-100">${maskLines(hero.lines)}</h1>
+        <ul class="mt-24 flex flex-wrap justify-center gap-8 md:mt-0" aria-label="About QuantumSafe Chat">
           ${hero.pills.map((pill, i) => `<li class="pop rounded-pill bg-ink-black px-24 py-8 text-14 font-medium leading-120 text-blush ${place[i]} ${D[delays[i]]}">${esc(pill)}</li>`).join('')}
         </ul>
       </div>
-      <div class="fade-up relative mt-48 flex flex-wrap items-center justify-center gap-16 md:mt-96 lg:mt-64 ${D[560]}">
+      <div class="fade-up relative z-10 mt-32 flex flex-wrap items-center justify-center gap-16 md:mt-48 ${D[560]}">
         ${cta('Open the app', { id: 'heroCta', size: 'lg' })}
         <a href="#how" class="nav-pill">How it works</a>
       </div>
+      <div class="hero-scene fade-up ${D[300]}" aria-hidden="true">
+        <svg viewBox="0 0 1440 640" preserveAspectRatio="xMidYMax slice" class="feature-art hero-art">
+          <g class="art-base">${heroScene()}</g>
+        </svg>
+      </div>
     </div>
-    ${marquee(hero.marquee.join(', '), hero.marquee.map((item) => `<span class="flex items-center gap-24 pr-24 font-headline text-18 uppercase leading-120 text-ink-black">${esc(item)}<span aria-hidden="true">•</span></span>`).join(''), { cls: 'bg-signal-orange py-12' })}
+    ${marquee(hero.marquee.join(', '), hero.marquee.map((item) => `<span class="flex items-center gap-24 pr-24 font-headline text-18 uppercase leading-120 text-ink-black">${esc(item)}<span aria-hidden="true">•</span></span>`).join(''), { cls: 'relative z-10 bg-signal-orange py-12' })}
   </section>`;
 }
 

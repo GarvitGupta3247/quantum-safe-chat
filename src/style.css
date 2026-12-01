@@ -301,6 +301,28 @@
 .feature-link:focus-visible .feature-brush { stroke-dashoffset: 0; transition-duration: 700ms; }
 .feature-arrow { transition: transform 200ms var(--ease-out); }
 
+/* --- Hero scene: two bubble characters walking in place ------------------------------------ */
+.hero-scene { position: relative; margin-top: var(--spacing-16); aspect-ratio: 4 / 3; }
+.hero-art { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero-art .a-line { stroke-width: 7; }
+.hero-art .hero-limb { stroke-width: 14; }
+.hero-sign-text { fill: var(--color-ink-black); font-family: var(--font-display); font-weight: 700; font-size: 84px; }
+.hero-q { fill: var(--color-ink-black); font-family: var(--font-display); font-weight: 700; font-size: 40px; }
+.hero-leg, .hero-bob, .hero-atom, .hero-plane { transform-box: view-box; }
+@media (prefers-reduced-motion: no-preference) {
+  .hero-leg-a { transform-origin: 0 -236px; animation: hero-step 1000ms var(--ease-in-out) infinite alternate; }
+  .hero-leg-b { transform-origin: 0 -236px; animation: hero-step 1000ms var(--ease-in-out) infinite alternate-reverse; }
+  .hero-bob { animation: hero-bob 500ms var(--ease-in-out) infinite alternate; }
+  .hero-lead-b .hero-leg, .hero-lead-b .hero-bob { animation-delay: -250ms; }
+  .hero-atom { animation: hero-float 2400ms var(--ease-in-out) infinite alternate; }
+  .hero-plane { animation: hero-float 1800ms var(--ease-in-out) infinite alternate-reverse; }
+}
+@keyframes hero-step { from { transform: rotate(-16deg); } to { transform: rotate(16deg); } }
+@keyframes hero-bob { from { transform: translateY(0); } to { transform: translateY(-10px); } }
+@keyframes hero-float { from { transform: translateY(0); } to { transform: translateY(-16px); } }
+@media (width >= 48rem) { .hero-scene { aspect-ratio: 16 / 9; margin-top: calc(var(--spacing-80) * -1); } }
+@media (width >= 62rem) { .hero-scene { aspect-ratio: 1440 / 640; } }
+
 /* --- Intro loader --------------------------------------------------------------------------- */
 html.intro-lock { overflow: hidden; }
 .intro { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; overflow: hidden; cursor: progress; }
