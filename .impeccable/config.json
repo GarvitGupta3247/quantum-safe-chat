@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-12-01T16:27:26.962Z",
+        "reason": "DESIGN.md's documented fallback for the unlicensed brand fonts (Mdnichrome, Neue Montreal)"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "android/assets/setup.html"
+        ],
+        "createdAt": "2026-12-01T16:27:27.673Z",
+        "reason": "DESIGN.md mandates warm cream paper (two26 brand)"
+      }
+    ]
+  }
+}

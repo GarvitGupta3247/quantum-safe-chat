@@ -5,7 +5,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -36,11 +38,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(Color.parseColor("#07080D"));
-        getWindow().setNavigationBarColor(Color.parseColor("#07080D"));
+        int paper = Color.parseColor("#FAE3E2"); // DESIGN.md hero blush, matches the web theme-color
+        getWindow().setStatusBarColor(paper);
+        getWindow().setNavigationBarColor(paper);
+        // Light bars need dark icons; navigation-bar icons can only be darkened from Android 8.
+        int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
 
         web = new WebView(this);
-        web.setBackgroundColor(Color.parseColor("#07080D"));
+        web.setBackgroundColor(paper);
         setContentView(web);
 
         WebSettings settings = web.getSettings();
