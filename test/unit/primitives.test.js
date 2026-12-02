@@ -193,20 +193,6 @@ test('an identity holding legacy expanded keys still produces valid hybrid signa
   assert.equal(await hybridVerify(message, await hybridSign(message, oldPrivate), oldBundle), true);
 });
 
-test('v0.5 legacy key bundles (2400-byte expanded key) still unlock for the one-time migration', async () => {
-  const { unlockLegacyBundle } = await import('../../src/protocol/legacy.js');
-  const subtle = globalThis.crypto.subtle;
-  const password = 'legacy-password-for-test';
-  const salt = random(16); const iv = random(12);
-  const material = await subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
-  const key = await subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
-  const { secretKey } = ml_kem768.keygen();
-  const encrypted = u8(await subtle.encrypt({ name: 'AES-GCM', iv }, key, secretKey));
-  const b64 = (value) => Buffer.from(value).toString('base64');
-  const bundle = { version: 2, kdf: 'PBKDF2-HMAC-SHA-256', iterations: 600_000, salt: b64(salt), iv: b64(iv), encryptedPrivateKey: b64(encrypted) };
-  assert.equal(hex(await unlockLegacyBundle(bundle, password)), hex(secretKey));
-});
-
 test('fallback engine (for runtimes without WebCrypto X25519/Ed25519) is interchangeable with WebCrypto', async (t) => {
   const { classicalEngines, setClassicalEngineForTests } = await import('../../src/protocol/primitives.js');
   t.after(() => setClassicalEngineForTests(null));

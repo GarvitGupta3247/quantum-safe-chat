@@ -1,8 +1,8 @@
 import express from 'express';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { rename, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import * as opaque from '@serenity-kit/opaque';
@@ -20,7 +20,6 @@ import {
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const FRESH_AUTH_MS = 5 * 60 * 1000;
 const LOGIN_STATE_TTL_MS = 60 * 1000;
-const MIGRATION_TOKEN_TTL_MS = 10 * 60 * 1000;
 const QUEUE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_QUEUE_PER_RECIPIENT = 1000;
 const MAX_OPKS = 100;
@@ -35,7 +34,7 @@ const MAX_DEVICES = 10;
 const DEVICE_TTL_S = 180 * 24 * 60 * 60;
 const REGISTRATION_TTL_MS = 5 * 60 * 1000;
 const OPAQUE_RECORD_BYTES = 192; // ristretto255 registration record (public key, masking key, envelope)
-const MAX_NEW_VAULT_CT_CHARS = 2 * 1024 * 1024; // a fresh vault is ~100 KB; migrations may carry history
+const MAX_NEW_VAULT_CT_CHARS = 2 * 1024 * 1024; // a fresh vault is ~100 KB
 const PREKEY_LOW_OPKS = 10;
 const PREKEY_LOW_PQOPKS = 5;
 const SPK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -73,7 +72,7 @@ export function tlsServerOptions({ key, cert, pqOnly = false }) {
 }
 
 function emptyStore() {
-  return { format: 4, users: Object.create(null), queue: [], legacyMessages: [], accepted: Object.create(null) };
+  return { format: 4, users: Object.create(null), queue: [], accepted: Object.create(null) };
 }
 
 // Format 4 keeps each encrypted vault blob in its own file (vaults/<user>.v<version>.json) so a
@@ -81,10 +80,9 @@ function emptyStore() {
 // same as format 3: store.users[name].vault = { version, wrappedDek, blob }.
 const vaultFileName = (username, version) => `${username}.v${version}.json`;
 
-// Converts a v0.5 store (scrypt password hashes, PBKDF2 key bundles, server-side message history)
-// into the current layout. Legacy credentials are quarantined under `legacy` and used only for the
-// explicit one-time migration flow; a backup of the original file is written first.
-export function migrateStoreObject(parsed) {
+// Reads a format 3 or 4 store into the in-memory layout. Stores from before v0.6 (password hashes,
+// server-side history) are no longer read: the server refuses to start rather than guess.
+export function parseStoreObject(parsed) {
   const store = emptyStore();
   if (parsed?.format === 3 || parsed?.format === 4) {
     for (const [name, user] of Object.entries(parsed.users ?? {})) {
@@ -92,31 +90,13 @@ export function migrateStoreObject(parsed) {
       if (validUsername(name) && user && typeof user === 'object') store.users[name] = user;
     }
     store.queue = Array.isArray(parsed.queue) ? parsed.queue : [];
-    store.legacyMessages = Array.isArray(parsed.legacyMessages) ? parsed.legacyMessages : [];
     for (const [key, value] of Object.entries(parsed.accepted ?? {})) {
       // Anything in the file is durable, so a write-in-progress marker is dropped.
       if (typeof value?.digest === 'string' && Number.isSafeInteger(value.at)) store.accepted[key] = { digest: value.digest, at: value.at };
     }
-    return { store, migrated: false };
+    return store;
   }
-  for (const [name, user] of Object.entries(parsed?.users ?? {})) {
-    if (!validUsername(name) || !user || typeof user !== 'object') continue;
-    store.users[name] = {
-      createdAt: user.createdAt ?? null,
-      legacy: {
-        salt: user.salt, passwordHash: user.passwordHash,
-        kemPublicKey: user.kemPublicKey, privateKeyBundle: user.privateKeyBundle ?? null,
-      },
-    };
-  }
-  for (const message of Array.isArray(parsed?.messages) ? parsed.messages : []) {
-    if (!message?.envelopes || !store.users[message.sender] || !store.users[message.recipient]) continue;
-    store.legacyMessages.push({
-      id: message.id, sender: message.sender, recipient: message.recipient, createdAt: message.createdAt,
-      envelopes: { ...message.envelopes },
-    });
-  }
-  return { store, migrated: true };
+  throw new Error('This data file is from a version before 0.6, which is no longer supported. Move store.json aside to start with an empty server.');
 }
 
 export function parseTrustProxy(value) {
@@ -130,13 +110,13 @@ export function parseTrustProxy(value) {
 // can model an attacker who copies the whole data directory.
 export function readStoreFromDisk(dataDir) {
   const dataFile = join(dataDir, 'store.json');
-  if (!existsSync(dataFile)) return { store: emptyStore(), migrated: false, existed: false };
+  if (!existsSync(dataFile)) return { store: emptyStore(), existed: false };
   let parsed;
   try { parsed = JSON.parse(readFileSync(dataFile, 'utf8')); } catch {
     throw new Error(`Could not read ${dataFile}. Back up or remove the invalid file before restarting.`);
   }
-  const result = migrateStoreObject(parsed);
-  for (const [name, user] of Object.entries(result.store.users)) {
+  const store = parseStoreObject(parsed);
+  for (const [name, user] of Object.entries(store.users)) {
     if (!user.vault || user.vault.blob) continue; // no vault yet, or format 3 (blob inline)
     const file = join(dataDir, 'vaults', vaultFileName(name, user.vault.version));
     try {
@@ -145,7 +125,7 @@ export function readStoreFromDisk(dataDir) {
       throw new Error(`Vault file ${file} is missing or unreadable.`);
     }
   }
-  return { ...result, existed: true };
+  return { store, existed: true };
 }
 
 export async function createServer({
@@ -156,7 +136,6 @@ export async function createServer({
     // Render sets this to the service's public https:// URL automatically.
     ...(process.env.RENDER_EXTERNAL_URL ? [process.env.RENDER_EXTERNAL_URL] : []),
   ],
-  legacyMigration = process.env.QSC_LEGACY_MIGRATION !== '0',
   production = process.env.NODE_ENV === 'production',
   // Number of reverse proxies in front of the server. 0 (the default) ignores X-Forwarded-For, which
   // a client could otherwise forge to dodge per-IP limits. Set it only when a proxy is guaranteed.
@@ -177,12 +156,6 @@ export async function createServer({
   // ----- Persistence -------------------------------------------------------------------------
   const loaded = readStoreFromDisk(dataDir);
   let store = loaded.store;
-  if (loaded.migrated) {
-    const backup = join(dataDir, `store.v2-backup-${Date.now()}.json`);
-    copyFileSync(dataFile, backup);
-    try { chmodSync(backup, 0o600); } catch { /* best effort on Windows */ }
-    log.log(`Migrated legacy store format; original saved as ${backup}`);
-  }
 
   // Asynchronous, coalesced writes. Every caller awaits a flush that started after its mutation, so
   // a response is only sent once the change is on disk, but bursts of changes share one write.
@@ -190,7 +163,7 @@ export async function createServer({
   // vault version), then obsolete blob files are deleted. A crash at any step leaves a consistent
   // store; at worst an orphaned blob file.
   const writtenVaults = new Map(); // username -> vault version whose blob file is committed
-  if (loaded.existed && !loaded.migrated) {
+  if (loaded.existed) {
     for (const [name, user] of Object.entries(store.users)) {
       if (user.vault && existsSync(join(vaultDir, vaultFileName(name, user.vault.version)))) writtenVaults.set(name, user.vault.version);
     }
@@ -268,7 +241,6 @@ export async function createServer({
   // ----- In-memory state ----------------------------------------------------------------------
   const sessions = new Map();
   const loginStates = new Map();
-  const migrationTokens = new Map();
   const pendingRegistrations = new Map();
   const socketsByUser = new Map();
   const counters = new Map();
@@ -478,26 +450,16 @@ export async function createServer({
       || !p.spk?.createdAt || Date.now() - p.spk.createdAt > SPK_MAX_AGE_MS;
   }
 
-  function consumeMigrationToken(token, username, { consume }) {
-    const entry = typeof token === 'string' ? migrationTokens.get(token) : null;
-    if (!entry || entry.username !== username || entry.expiresAt <= Date.now()) return false;
-    if (consume) migrationTokens.delete(token);
-    return true;
-  }
-
   // ----- Routes ------------------------------------------------------------------------------
   app.get('/api/health', (_req, res) => res.json({ ok: true, protocol: 'qsc-v1: OPAQUE + PQXDH(X25519, ML-KEM-768) + Double Ratchet + Ed25519/ML-DSA-65' }));
 
   app.post('/api/auth/register/start', smallJson, (req, res) => {
     if (rateLimited('register', clientIp(req), 20, 15 * 60 * 1000)) return res.status(429).json({ error: 'Too many registration attempts.' });
     const username = normalUser(req.body?.username);
-    const { registrationRequest, migrationToken } = req.body ?? {};
+    const { registrationRequest } = req.body ?? {};
     if (!validUsername(username)) return res.status(400).json({ error: 'Username must be 3–24 characters: letters, numbers, _ or -.' });
     if (!str(registrationRequest, 512, B64URL)) return res.status(400).json({ error: 'Invalid registration request.' });
-    const existing = store.users[username];
-    if (existing && !(existing.legacy && consumeMigrationToken(migrationToken, username, { consume: false }))) {
-      return res.status(409).json({ error: 'That username is already registered.' });
-    }
+    if (store.users[username]) return res.status(409).json({ error: 'That username is already registered.' });
     let registrationResponse;
     try {
       ({ registrationResponse } = opaque.server.createRegistrationResponse({ serverSetup, userIdentifier: username, registrationRequest }));
@@ -516,7 +478,7 @@ export async function createServer({
 
   app.post('/api/auth/register/finish', largeJson, async (req, res) => {
     const username = normalUser(req.body?.username);
-    const { registrationRecord, registrationId, identity, prekeys, vault, migrationToken } = req.body ?? {};
+    const { registrationRecord, registrationId, identity, prekeys, vault } = req.body ?? {};
     if (!validUsername(username)) return res.status(400).json({ error: 'Invalid username.' });
     let identityFp;
     try { identityFp = await verifyIdentityBundle(identity, username); } catch {
@@ -532,38 +494,19 @@ export async function createServer({
     }
     pendingRegistrations.delete(registrationId);
 
-    const existing = store.users[username];
-    const migrating = Boolean(existing?.legacy);
-    if (!migrating && vault.blob.ct.length > MAX_NEW_VAULT_CT_CHARS) return res.status(413).json({ error: 'Encrypted vault is too large.' });
-    if (existing && !(migrating && consumeMigrationToken(migrationToken, username, { consume: true }))) {
-      return res.status(409).json({ error: 'That username is already registered.' });
-    }
+    if (vault.blob.ct.length > MAX_NEW_VAULT_CT_CHARS) return res.status(413).json({ error: 'Encrypted vault is too large.' });
+    if (store.users[username]) return res.status(409).json({ error: 'That username is already registered.' });
     const user = {
-      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      createdAt: new Date().toISOString(),
       opaqueRecord: registrationRecord,
       identity, identityFp,
       prekeys: null,
       vault: { version: 1, wrappedDek: vault.wrappedDek, blob: vault.blob },
     };
     applyPrekeys(user, prekeys);
-    const previousLegacyMessages = store.legacyMessages;
     store.users[username] = user;
-    if (migrating) {
-      // Remove this user's legacy envelope copies; drop messages nobody can read any more.
-      store.legacyMessages = store.legacyMessages
-        .map((message) => {
-          if (message.sender !== username && message.recipient !== username) return message;
-          const envelopes = { ...message.envelopes };
-          delete envelopes[username];
-          return { ...message, envelopes };
-        })
-        .filter((message) => Object.keys(message.envelopes).some((owner) => store.users[owner]?.legacy));
-    }
     loginSucceeded(req, res, username); // this browser becomes a trusted device for the account
-    if (!await persistOr500(res, () => {
-      if (existing) store.users[username] = existing; else delete store.users[username];
-      store.legacyMessages = previousLegacyMessages;
-    })) return;
+    if (!await persistOr500(res, () => { delete store.users[username]; })) return;
     startSession(username, res);
     broadcastUsersChanged();
     res.status(201).json({ username, identityFp, vaultVersion: 1 });
@@ -578,7 +521,7 @@ export async function createServer({
       return res.status(429).json({ error: 'Too many login attempts. Please wait 15 minutes.' });
     }
     if (!validUsername(username) || !str(startLoginRequest, 512, B64URL)) return res.status(400).json({ error: 'Invalid login request.' });
-    // Unknown and not-yet-migrated users get a simulated response, so login does not reveal which
+    // Unknown users get a simulated response, so login does not reveal which
     // usernames exist (registration still does; that is an accepted limitation of open signup).
     const registrationRecord = store.users[username]?.opaqueRecord ?? null;
     try {
@@ -696,7 +639,6 @@ export async function createServer({
       .filter(([username]) => username !== req.username)
       .map(([username, user]) => ({
         username,
-        legacy: !user.opaqueRecord,
         online: (socketsByUser.get(username)?.size ?? 0) > 0,
       }))
       .sort((a, b) => a.username.localeCompare(b.username));
@@ -722,33 +664,6 @@ export async function createServer({
     // draining one-time prekeys does not leave a long-lived session on the last-resort prekey.
     if (prekeysNeedAttention(user)) for (const socket of socketsByUser.get(name) ?? []) safeSend(socket, { type: 'prekeys-low' });
     res.json({ identity: user.identity, spk: user.prekeys.spk, pq: pqopk ?? user.prekeys.pqspk, opk });
-  });
-
-  // Explicit, one-time legacy migration. This is the ONLY route that still receives a password,
-  // and only from accounts that have not migrated yet. The client then sets a new password via
-  // OPAQUE. Disable with QSC_LEGACY_MIGRATION=0 once the migration window closes.
-  app.post('/api/legacy/start', smallJson, (req, res) => {
-    if (!legacyMigration) return res.status(404).json({ error: 'Legacy migration is disabled on this server.' });
-    const username = normalUser(req.body?.username);
-    const { password } = req.body ?? {};
-    const legacy = store.users[username]?.legacy;
-    if (loginThrottled(req, username)) return res.status(429).json({ error: 'Too many attempts.' });
-    let ok = false;
-    if (legacy && typeof password === 'string' && password.length <= 200) {
-      try {
-        const expected = Buffer.from(legacy.passwordHash, 'hex');
-        const actual = scryptSync(password, legacy.salt, expected.length);
-        ok = expected.length > 0 && timingSafeEqual(expected, actual);
-      } catch { ok = false; }
-    }
-    if (!ok) return res.status(401).json({ error: 'Legacy username or password is incorrect, or the account was already upgraded.' });
-    resetLimit('login-user-ip', `${username}:${clientIp(req)}`);
-    const migrationToken = randomBytes(32).toString('base64url');
-    migrationTokens.set(migrationToken, { username, expiresAt: Date.now() + MIGRATION_TOKEN_TTL_MS });
-    const messages = store.legacyMessages
-      .filter((message) => message.envelopes?.[username])
-      .map((message) => ({ id: message.id, sender: message.sender, recipient: message.recipient, createdAt: message.createdAt, envelope: message.envelopes[username] }));
-    res.json({ migrationToken, privateKeyBundle: legacy.privateKeyBundle ?? null, messages });
   });
 
   // ----- WebSocket relay -----------------------------------------------------------------------

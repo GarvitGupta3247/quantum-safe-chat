@@ -555,7 +555,7 @@ html.intro-lock { overflow: hidden; }
 }
 .badge.verified { background-color: var(--color-ink-black); color: var(--color-off-white); }
 .badge.changed, .badge.danger { background-color: var(--color-ember-ink); color: var(--color-cream); }
-.badge.legacy, .badge.muted { background-color: transparent; color: var(--color-ink-black); border: 0.8px solid var(--color-hairline-black); }
+.badge.muted { background-color: transparent; color: var(--color-ink-black); border: 0.8px solid var(--color-hairline-black); }
 
 /* Banners */
 .alert-banner, .error-banner {
@@ -591,7 +591,7 @@ html.intro-lock { overflow: hidden; }
 .reveal { position: absolute; right: var(--spacing-4); display: grid; place-items: center; width: var(--spacing-40); height: var(--spacing-40); border-radius: var(--radius-circle); color: var(--color-ember-ink); }
 .reveal svg { width: var(--spacing-20); height: var(--spacing-20); fill: none; stroke: currentColor; stroke-width: 1.6; }
 .reveal.on { color: var(--color-ink-black); }
-#authForm:not([data-mode="register"]) .mode-register, #authForm:not([data-mode="legacy"]) .mode-legacy { display: none; }
+#authForm:not([data-mode="register"]) .mode-register { display: none; }
 .policy { display: grid; gap: var(--spacing-4); grid-template-columns: repeat(2, minmax(0, 1fr)); font-size: var(--text-12); line-height: 1.67; }
 .policy li { display: flex; align-items: center; gap: var(--spacing-8); color: var(--color-ember-ink); }
 .policy li i { width: var(--spacing-8); height: var(--spacing-8); flex-shrink: 0; border-radius: var(--radius-circle); border: 1.6px solid var(--color-signal-orange); transition: background-color 150ms ease; }

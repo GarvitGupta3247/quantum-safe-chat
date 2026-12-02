@@ -1,6 +1,6 @@
 {
   "name": "quantumsafe-chat-poc",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "type": "module",
   "description": "Post-quantum end-to-end encrypted messaging research prototype: OPAQUE login, PQXDH (X25519 + ML-KEM-768), Double Ratchet, hybrid Ed25519 + ML-DSA-65 identities.",

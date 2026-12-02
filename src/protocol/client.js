@@ -10,7 +10,6 @@ import {
 } from './envelope.js';
 import { deriveKek, fitVaultToBudget, generateDek, openVault, sealVault, unwrapDek, VAULT_PLAINTEXT_BUDGET, wrapDek } from './vault.js';
 import { checkPassword, KEY_STRETCHING } from './password.js';
-import { decryptLegacyEnvelope, removeLegacyLocalKey, unlockLegacyBundle } from './legacy.js';
 import { wipe } from './bytes.js';
 
 const MAX_HISTORY_PER_CONTACT = 1000;
@@ -100,14 +99,14 @@ export class ChatClient {
   }
 
   // ----- account lifecycle ---------------------------------------------------------------------
-  async register(username, password, { migration = null } = {}) {
+  async register(username, password) {
     username = String(username).trim().toLowerCase();
     const policyError = checkPassword(password, username);
     if (policyError) throw new Error(policyError);
     await opaque.ready;
     const { clientRegistrationState, registrationRequest } = opaque.client.startRegistration({ password });
     const { registrationResponse, registrationId } = await this.#request('/api/auth/register/start', {
-      method: 'POST', body: { username, registrationRequest, migrationToken: migration?.token },
+      method: 'POST', body: { username, registrationRequest },
     });
     const { registrationRecord, exportKey } = opaque.client.finishRegistration({
       clientRegistrationState, registrationResponse, password, keyStretching: KEY_STRETCHING,
@@ -115,15 +114,14 @@ export class ChatClient {
     this.#trace('OPAQUE registration completed', 'success', 'Password processed locally with Argon2id (64 MiB, t=3) inside OPAQUE; only the registration record is sent. The password and export key never leave this device.');
     const { vault, upload } = await createAccountVault(username);
     this.#trace('Identity and prekeys generated', 'success', `Ed25519 + ML-DSA-65 signing identity, X25519 identity key, signed X25519 and ML-KEM-768 prekeys, ${upload.opks.length} one-time X25519 and ${upload.pqopks.length} one-time ML-KEM-768 prekeys.`);
-    if (migration?.history) vault.history = migration.history;
-    const fitted = fitVaultToBudget(vault, this.#budget).vault; // migrated history must also fit the server's cap
+    const fitted = fitVaultToBudget(vault, this.#budget).vault;
     const dek = generateDek();
     const wrappedDek = await wrapDek(await deriveKek(exportKey, username), dek, username);
     const blob = await sealVault(dek, username, 1, fitted);
     await this.#request('/api/auth/register/finish', {
       method: 'POST',
       body: {
-        username, registrationRecord, registrationId, identity: upload.identity, migrationToken: migration?.token,
+        username, registrationRecord, registrationId, identity: upload.identity,
         prekeys: { spk: upload.spk, pqspk: upload.pqspk, opks: upload.opks, pqopks: upload.pqopks },
         vault: { wrappedDek, blob },
       },
@@ -141,7 +139,7 @@ export class ChatClient {
     const result = opaque.client.finishLogin({ clientLoginState, loginResponse, password, keyStretching: KEY_STRETCHING });
     if (!result) {
       this.#trace('OPAQUE login rejected locally', 'failure', 'The server response did not authenticate with this password; nothing further was sent.');
-      throw new Error('Incorrect username or password. Accounts created before v0.6 must use "Upgrade legacy account" once.');
+      throw new Error('Incorrect username or password.');
     }
     const response = await this.#request('/api/auth/login/finish', { method: 'POST', body: { loginId, finishLoginRequest: result.finishLoginRequest } });
     const { vault, dek } = await this.#unlockVault(username, result.exportKey, response.vault);
@@ -170,40 +168,6 @@ export class ChatClient {
     this.#version = version;
     this.#storageSet(`qsc:vault-version:${username}`, version);
     this.#stopped = false;
-  }
-
-  async migrateLegacy(username, oldPassword, newPassword) {
-    username = String(username).trim().toLowerCase();
-    if (newPassword === oldPassword) throw new Error('Choose a new password. The old one was sent to the server by the previous version and must be retired.');
-    const policyError = checkPassword(newPassword, username);
-    if (policyError) throw new Error(policyError);
-    const legacy = await this.#request('/api/legacy/start', { method: 'POST', body: { username, password: oldPassword } });
-    const history = {};
-    let migrated = 0;
-    let unreadable = 0;
-    if (legacy.privateKeyBundle) {
-      const legacyKey = await unlockLegacyBundle(legacy.privateKeyBundle, oldPassword);
-      for (const message of legacy.messages) {
-        const other = message.sender === username ? message.recipient : message.sender;
-        try {
-          const text = await decryptLegacyEnvelope(message.envelope, legacyKey);
-          (history[other] ??= []).push({
-            id: `legacy-${message.id}`, from: message.sender, to: message.recipient, text,
-            sentAt: Date.parse(message.createdAt) || 0, legacy: true, authenticated: false, status: 'legacy',
-          });
-          migrated += 1;
-        } catch {
-          unreadable += 1;
-        }
-      }
-      wipe(legacyKey);
-    } else {
-      unreadable = legacy.messages.length;
-    }
-    await this.register(username, newPassword, { migration: { token: legacy.migrationToken, history } });
-    removeLegacyLocalKey(this.storage, username);
-    this.#trace('Legacy account upgraded', 'info', `${migrated} legacy messages imported as UNAUTHENTICATED history; ${unreadable} could not be decrypted. A new identity was created, so contacts will see a new key.`);
-    return { migrated, unreadable };
   }
 
   async changePassword(currentPassword, newPassword) {

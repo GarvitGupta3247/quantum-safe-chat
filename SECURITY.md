@@ -313,8 +313,6 @@ cookies, metadata, vault ciphertext in transit, and the integrity of the deliver
   does not enforce that mode, so restrict the directory ACL there). Losing it locks every
   user out; leaking it together with the store enables offline guessing.
 * `ALLOWED_ORIGINS`: exact HTTPS origin(s).
-* `QSC_LEGACY_MIGRATION=0` once all v0.5 accounts have migrated (closes the only route that
-  receives a password).
 * `DATA_DIR`: persistent volume. `store.json` holds accounts, the queue and relay de-duplication
   records; each encrypted vault is a separate file (`vaults/<user>.v<version>.json`). Writes are
   asynchronous and coalesced, and a response is sent only after its change is on disk. Sessions,
@@ -334,13 +332,9 @@ the encrypted vault. Not implemented: sealed sender, cover traffic, private cont
 hiding presence.
 
 ## 8. Legacy accounts (audit F9)
-v0.5 accounts are converted on first start (a backup `store.v2-backup-*.json` is written first).
-Their scrypt hashes and PBKDF2 key bundles are quarantined and used only by the explicit **Upgrade
-legacy account** flow, which (once) sends the old password as v0.5 always did, requires a **new**
-password, creates a fresh identity, imports old messages labelled *legacy — sender not
-authenticated*, then erases the legacy credentials and the user's legacy ciphertext. Plaintext
-private keys left in `localStorage` by pre-v0.4 builds are never used; the login page offers to
-delete them, and migration deletes them.
+Removed in v0.7.1. The one-time v0.5 upgrade route (the only route that ever received a password)
+is gone, and the server refuses to start on a pre-v0.6 data file instead of converting it. The app
+silently deletes key material that pre-v0.6 builds left in `localStorage`; nothing reads it.
 
 ## 9. Reporting
 This is a student research project. Please open a GitHub issue for security problems in the

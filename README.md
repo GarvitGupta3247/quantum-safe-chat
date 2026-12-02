@@ -1,4 +1,4 @@
-# QuantumSafe Chat (v0.7.0)
+# QuantumSafe Chat (v0.7.1)
 
 A research prototype of post-quantum end-to-end encrypted messaging in the browser, with a live
 Crypto Trace, a Benchmark Lab and in-app security tests.
@@ -83,8 +83,8 @@ Android app. Keep `android/quantumsafe-release.jks` and `android/keystore-passwo
 updates must be signed with the same key.
 
 ## Upgrading from v0.5
-Existing accounts must be upgraded once via **Upgrade legacy account** on the login page. See
-[UPGRADE.md](UPGRADE.md).
+No longer supported: v0.7.1 removed the one-time upgrade path, and the server refuses to start on a
+v0.5 data file. Start with an empty `DATA_DIR` and create new accounts. See [UPGRADE.md](UPGRADE.md).
 
 ## Configuration
 
@@ -97,7 +97,6 @@ Existing accounts must be upgraded once via **Upgrade legacy account** on the lo
 | `OPAQUE_SERVER_SETUP` | OPAQUE server secret. Keep it in a secret manager, not on the data volume. Generated into `DATA_DIR` if unset. |
 | `ALLOWED_ORIGINS` | Comma-separated exact origins allowed for state-changing requests and WebSockets. |
 | `NODE_ENV=production` | `Secure` cookies and HSTS. Serve only over HTTPS/WSS. |
-| `QSC_LEGACY_MIGRATION=0` | Disable the v0.5 migration route once everyone has migrated. |
 
 ## Project layout
 
@@ -111,7 +110,6 @@ src/protocol/            browser + Node protocol library
   envelope.js            signed envelopes, pinning, replay checks (encryptEnvelope / openEnvelope)
   vault.js / password.js key custody, password policy, Argon2id parameters
   client.js              ChatClient used by both the UI and the tests
-  legacy.js              one-way v0.5 migration helpers
 src/research/            in-app self-tests and report builder
 src/main.js              UI
 test/                    unit, integration/attack, and browser tests

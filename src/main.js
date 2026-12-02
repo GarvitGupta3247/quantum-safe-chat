@@ -5,7 +5,6 @@ import { kemDecapsulate, kemEncapsulate, kemKeypair } from './protocol/primitive
 import { ChatClient } from './protocol/client.js';
 import { MAX_TEXT_LENGTH } from './protocol/envelope.js';
 import { checkPassword, PASSWORD_MIN_LENGTH } from './protocol/password.js';
-import { removeLegacyLocalKey, scanLegacyLocalKeys } from './protocol/legacy.js';
 import { runSelfTests } from './research/selftests.js';
 import { cta, renderLanding } from './site/landing.js';
 import { journeyMarkup, mountJourney } from './site/journey.js';
@@ -14,6 +13,8 @@ import { ALGORITHMS, buildResearchReport } from './research/report.js';
 const root = document.querySelector('#app');
 const encoder = new TextEncoder();
 const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+// Builds before 0.6 left key material in localStorage. Nothing reads it any more, so drop it.
+try { for (const key of Object.keys(storage ?? {})) if (key.startsWith('qsc:mlkem768:')) storage.removeItem(key); } catch { /* storage unavailable */ }
 
 const state = {
   client: null,
@@ -156,12 +157,6 @@ function closeLanding() {
 
 // ----- authentication -------------------------------------------------------------------------
 
-function legacyKeyBanner() {
-  const plaintext = scanLegacyLocalKeys(storage).filter((entry) => entry.kind === 'plaintext-private-key');
-  if (!plaintext.length) return '';
-  return `<div class="error-banner" role="alert">This browser still holds an UNENCRYPTED private key from an old version (${plaintext.map((entry) => escapeHtml(entry.username)).join(', ')}). It is never used. <button class="pill-button" data-variant="danger" data-size="sm" data-action="delete-legacy-keys" type="button">Delete it</button></div>`;
-}
-
 const POLICY_CHECKS = [
   ['length', `${PASSWORD_MIN_LENGTH}+ characters`, (pw) => pw.length >= PASSWORD_MIN_LENGTH],
   ['distinct', '5+ different characters', (pw) => new Set(pw).size >= 5],
@@ -188,15 +183,12 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
           <div class="auth-tabs" role="tablist" aria-label="Account action">
             <button class="tab" data-mode="login" type="button" role="tab">Sign in</button>
             <button class="tab" data-mode="register" type="button" role="tab">Create account</button>
-            <button class="tab" data-mode="legacy" type="button" role="tab">Upgrade legacy</button>
           </div>
           ${errorMessage ? `<div class="error-banner" role="alert">${escapeHtml(errorMessage)}</div>` : ''}
-          ${legacyKeyBanner()}
           <form id="authForm" data-mode="login" novalidate>
             ${field('username', 'Username', `<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="24" pattern="[A-Za-z0-9_\-]{3,24}" value="${escapeHtml(usernameValue)}" required />`)}
             ${field('password', 'Password', '<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required />', `<button class="reveal" type="button" data-reveal="password" aria-label="Show password">${ICONS.eye}</button>`)}
             ${field('confirmPassword', 'Confirm password', '<input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" maxlength="256" />', '', 'mode-register')}
-            ${field('newPassword', 'New password (must differ)', '<input id="newPassword" name="newPassword" type="password" autocomplete="new-password" maxlength="256" />', '', 'mode-legacy')}
             <ul class="policy mode-register" id="policyList" aria-live="polite">${POLICY_CHECKS.map(([key, label]) => `<li data-check="${key}"><i></i>${label}</li>`).join('')}</ul>
             ${cta('Sign in', { tag: 'button', type: 'submit', id: 'authSubmit', size: 'lg' })}
           </form>
@@ -219,10 +211,9 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
   const footnotes = {
     login: 'The server verifies you without ever receiving your password, and your keys are decrypted only in this browser. One device or tab at a time.',
     register: `Use a long passphrase. There is NO password recovery: if you forget it, nobody — including the operator — can recover your keys or history.`,
-    legacy: 'For accounts created before v0.6. This is the only time your old password is sent to the server (as the old version always did). You will get new identity keys; old messages are imported but marked unauthenticated.',
   };
-  const labels = { login: 'Sign in', register: 'Create account', legacy: 'Upgrade account' };
-  const titles = { login: 'Sign in', register: 'Join', legacy: 'Upgrade' };
+  const labels = { login: 'Sign in', register: 'Create account' };
+  const titles = { login: 'Sign in', register: 'Join' };
   const updatePolicy = () => {
     const user = form.username.value.trim().toLowerCase();
     for (const [key, , test] of POLICY_CHECKS) {
@@ -237,8 +228,6 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
       if (tab.classList.contains('tab')) tab.setAttribute('aria-selected', String(tab.dataset.mode === mode));
     });
     form.confirmPassword.required = mode === 'register';
-    form.newPassword.required = mode === 'legacy';
-    root.querySelector('#passwordLabel').textContent = mode === 'legacy' ? 'Old password' : 'Password';
     form.password.autocomplete = mode === 'register' ? 'new-password' : 'current-password';
     submit.querySelector('.cta-label').textContent = labels[mode];
     root.querySelector('#authTitle').textContent = titles[mode];
@@ -256,17 +245,12 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
     button.classList.toggle('on', show);
     button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
   }));
-  root.querySelector('[data-action="delete-legacy-keys"]')?.addEventListener('click', () => {
-    for (const entry of scanLegacyLocalKeys(storage)) if (entry.kind === 'plaintext-private-key') removeLegacyLocalKey(storage, entry.username);
-    showAuth('The unencrypted legacy key was deleted from this browser.', form.username.value, form.dataset.mode);
-  });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const mode = form.dataset.mode;
     const username = form.username.value.trim().toLowerCase();
     const password = form.password.value;
-    const newPassword = form.newPassword.value;
     if (!/^[a-z0-9_-]{3,24}$/.test(username)) return showAuth('Username must be 3–24 characters: letters, numbers, _ or -.', username, mode);
     if (!password) return showAuth('Enter your password.', username, mode);
     if (mode === 'register') {
@@ -274,20 +258,15 @@ function showAuth(errorMessage = '', usernameValue = '', initialMode = 'login') 
       if (problem) return showAuth(problem, username, mode);
       if (form.confirmPassword.value !== password) return showAuth('The two passwords do not match. There is no recovery, so type it carefully.', username, mode);
     }
-    if (mode === 'legacy' && !newPassword) return showAuth('Choose a new password for the upgraded account.', username, mode);
     submit.disabled = true;
     root.querySelector('.auth-card').classList.add('is-working');
-    submit.querySelector('.cta-label').textContent = { login: 'Authenticating (Argon2id)…', register: 'Generating keys…', legacy: 'Upgrading account…' }[mode];
+    submit.querySelector('.cta-label').textContent = { login: 'Authenticating (Argon2id)…', register: 'Generating keys…' }[mode];
     // Let the button repaint before the CPU-heavy Argon2id / key generation work starts.
     await new Promise((resolve) => setTimeout(resolve, 60));
     const client = createClient();
     try {
       if (mode === 'register') await client.register(username, password);
-      else if (mode === 'login') await client.login(username, password);
-      else {
-        const result = await client.migrateLegacy(username, password, newPassword);
-        addNotice(`Account upgraded: ${result.migrated} old messages imported as unauthenticated history${result.unreadable ? `, ${result.unreadable} could not be decrypted` : ''}. Your contacts will see a new identity key.`, 'info');
-      }
+      else await client.login(username, password);
       await enterChat(client);
     } catch (error) {
       await client.logout().catch(() => {});
@@ -336,7 +315,7 @@ async function enterChat(client) {
     client, me: client.username, view: 'chat', drafts: {}, unread: {}, draft: '', showSafety: false, status: 'Connecting…',
   });
   state.users = await client.listUsers();
-  state.active = state.users.find((user) => !user.legacy)?.username ?? null;
+  state.active = state.users[0]?.username ?? null;
   client.connect();
   renderApp();
   if (state.active) openConversation(state.active);
@@ -403,18 +382,15 @@ async function sendMessage() {
 // ----- chat rendering -------------------------------------------------------------------------
 
 function contactState(username) {
-  const user = state.users.find((entry) => entry.username === username);
-  if (user?.legacy) return 'legacy';
   return (state.client?.contact(username) ?? { state: 'unknown' }).state;
 }
 
 function contactBadge(username) {
   return {
-    legacy: '<span class="badge legacy">needs upgrade</span>',
     verified: '<span class="badge verified">✓ verified</span>',
     unverified: '<span class="badge unverified">unverified</span>',
     changed: '<span class="badge changed">⚠ key changed</span>',
-    unknown: '<span class="badge legacy">not contacted</span>',
+    unknown: '<span class="badge muted">not contacted</span>',
   }[contactState(username)];
 }
 
@@ -424,7 +400,6 @@ function avatar(username, size = '') {
 }
 
 function messageBadges(message, mine) {
-  if (message.legacy) return '<span class="badge legacy">legacy · sender NOT authenticated</span>';
   if (mine) {
     const label = { sending: 'sending…', sent: 'delivered to relay', failed: 'failed', received: '' }[message.status] ?? '';
     return label ? `<span class="badge ${message.status === 'failed' ? 'danger' : 'muted'}">${label}</span>` : '';
@@ -461,9 +436,7 @@ function renderMessages() {
 }
 
 function renderIdentityPanels(activeUser) {
-  if (!activeUser || activeUser.legacy) {
-    return activeUser ? `<div class="alert-banner info"><span><strong>${escapeHtml(activeUser.username)}</strong> has not upgraded to v0.6 yet and cannot receive end-to-end authenticated messages.</span></div>` : '';
-  }
+  if (!activeUser) return '';
   const name = escapeHtml(activeUser.username);
   const contact = state.client.contact(activeUser.username);
   const quarantined = state.client.quarantined(activeUser.username);
@@ -483,13 +456,12 @@ const TRUST_COPY = {
   unverified: ['Trusted on first use', 'Compare safety numbers to defeat a lying server.'],
   changed: ['Key changed', 'Sending is blocked until you verify the new key.'],
   unknown: ['Not contacted', 'The first message pins their identity key.'],
-  legacy: ['Needs upgrade', 'This account has not moved to v0.6 yet.'],
 };
 
 function renderInspector(activeUser) {
   const peer = activeUser?.username ?? null;
   const trust = peer ? contactState(peer) : 'unknown';
-  const contact = peer && !activeUser.legacy ? state.client.contact(peer) : null;
+  const contact = peer ? state.client.contact(peer) : null;
   const [trustTitle, trustNote] = TRUST_COPY[trust];
   const recent = state.cryptoEvents.slice(0, 5).map((event) => `<li class="${event.outcome}"><i></i><span>${escapeHtml(event.title)}</span><time>${escapeHtml(new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))}</time></li>`).join('');
   const layers = [
@@ -522,8 +494,8 @@ function renderInspector(activeUser) {
 
 function renderChatWorkspace() {
   const activeUser = state.users.find((user) => user.username === state.active);
-  const contact = activeUser && !activeUser.legacy ? state.client.contact(activeUser.username) : null;
-  const canSend = Boolean(activeUser && !activeUser.legacy && contact?.state !== 'changed');
+  const contact = activeUser ? state.client.contact(activeUser.username) : null;
+  const canSend = Boolean(activeUser && contact?.state !== 'changed');
   const notices = state.notices.map((notice, index) => `<div class="alert-banner ${notice.kind === 'info' ? 'info' : ''}"><span>${escapeHtml(notice.text)}</span><span class="actions"><button class="pill-button" data-size="sm" data-dismiss="${index}" type="button">Dismiss</button></span></div>`).join('');
   const query = state.search.trim().toLowerCase();
   const visibleUsers = state.users.filter((user) => !query || user.username.includes(query));
@@ -535,7 +507,7 @@ function renderChatWorkspace() {
         <label class="search-field">${ICONS.search}<input id="contactSearch" type="search" placeholder="Search contacts" autocomplete="off" value="${escapeHtml(state.search)}" aria-label="Search contacts" /></label>
         <div class="contact-list">
           ${visibleUsers.length ? visibleUsers.map((user) => `
-            <button class="contact ${user.username === state.active ? 'selected' : ''} ${user.legacy ? 'legacy-contact' : ''}" data-user="${escapeHtml(user.username)}" type="button">
+            <button class="contact ${user.username === state.active ? 'selected' : ''}" data-user="${escapeHtml(user.username)}" type="button">
               ${avatar(user.username)}
               <span class="contact-copy"><strong>${escapeHtml(user.username)}</strong><small><i class="presence ${user.online ? 'online' : ''}"></i>${user.online ? 'Online' : 'Offline'} · ${contactBadge(user.username)}</small></span>
               ${state.unread[user.username] ? `<span class="unread-count">${state.unread[user.username]}</span>` : ''}
@@ -546,8 +518,8 @@ function renderChatWorkspace() {
       <section class="panel chat-panel">
         <div class="conversation-header">
           <button class="round-button back-button" data-action="back-to-list" type="button" aria-label="Back to contacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">${activeUser.legacy ? 'Legacy account' : 'PQXDH · Double Ratchet'}</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">No conversation</p><h2>Select a conversation</h2><p class="person-status">Create two accounts to test the prototype</p></div>'}</div>
-          ${activeUser && !activeUser.legacy ? `<button class="pill-button" data-action="toggle-safety" type="button" aria-label="Safety number">${ICONS.fingerprint}<span>Safety number</span></button>` : ''}
+          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">PQXDH · Double Ratchet</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">No conversation</p><h2>Select a conversation</h2><p class="person-status">Create two accounts to test the prototype</p></div>'}</div>
+          ${activeUser ? `<button class="pill-button" data-action="toggle-safety" type="button" aria-label="Safety number">${ICONS.fingerprint}<span>Safety number</span></button>` : ''}
         </div>
         <div class="chat-notices">${notices}${renderIdentityPanels(activeUser)}</div>
         <div id="messageList" class="message-list" aria-live="polite"></div>
