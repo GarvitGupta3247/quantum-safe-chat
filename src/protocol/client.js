@@ -153,7 +153,12 @@ export class ChatClient {
     const kek = await deriveKek(exportKey, username);
     const dek = await unwrapDek(kek, serverVault.wrappedDek, username);
     const vault = await openVault(dek, username, serverVault.version, serverVault.blob);
-    const seenVersion = Number(this.#storageGet(`qsc:vault-version:${username}`) ?? 0);
+    // The highest version seen is remembered per account *identity*, not per username: an account
+    // deleted (or wiped by the host) and re-created under the same name is a different identity and
+    // starts again at version 1. A server replaying an older copy of the same account still has to
+    // hand over that account's identity, so it is still caught here.
+    this.#storageRemove(`qsc:vault-version:${username}`); // pre-0.7.2 key, by username only
+    const seenVersion = Number(this.#storageGet(this.#versionKey(username, vault)) ?? 0);
     if (serverVault.version < seenVersion) {
       await this.#request('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
       throw new ProtocolError('vault_rollback', `The server returned vault version ${serverVault.version}, older than version ${seenVersion} already seen on this device. Possible rollback; refusing to continue.`);
@@ -166,7 +171,7 @@ export class ChatClient {
     this.#vault = vault;
     this.#dek = dek;
     this.#version = version;
-    this.#storageSet(`qsc:vault-version:${username}`, version);
+    this.#storageSet(this.#versionKey(username, vault), version);
     this.#stopped = false;
   }
 
@@ -199,7 +204,7 @@ export class ChatClient {
       wipe(this.#dek);
       this.#dek = dek;
       this.#version = response.vaultVersion;
-      this.#storageSet(`qsc:vault-version:${username}`, this.#version);
+      this.#storageSet(this.#versionKey(username, this.#vault), this.#version);
       this.#trace('Password changed', 'success', 'New OPAQUE record registered; vault re-encrypted under a new data key. Other sessions were signed out.');
       return true;
     }).then((result) => { this.connect(); return result; });
@@ -243,7 +248,7 @@ export class ChatClient {
       const { version } = await this.#request('/api/vault', { method: 'PUT', body: { expectedVersion: this.#version, blob } });
       this.#version = version;
       this.#dirty = false;
-      this.#storageSet(`qsc:vault-version:${this.username}`, version);
+      this.#storageSet(this.#versionKey(this.username, this.#vault), version);
     } catch (error) {
       if (error.status === 409 || error.status === 401) {
         this.#emit('conflict', { message: 'This account changed in another session. Log in again to continue.' });
@@ -266,6 +271,14 @@ export class ChatClient {
     return this.#exclusive(async () => {
       if (this.#dirty && this.#vault && !this.#stopped) await this.#save();
     }).catch(() => {});
+  }
+
+  #versionKey(username, vault) {
+    return `qsc:vault-version:${username}:${vault.identity.fp}`;
+  }
+
+  #storageRemove(key) {
+    try { this.storage?.removeItem(key); } catch { /* storage unavailable */ }
   }
 
   #storageGet(key) {

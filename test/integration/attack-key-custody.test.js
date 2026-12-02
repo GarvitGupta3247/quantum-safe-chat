@@ -8,7 +8,7 @@ import { readStoreFromDisk } from '../../server/app.js';
 import { KEY_STRETCHING } from '../../src/protocol/password.js';
 import { deriveKek, openVault, unwrapDek } from '../../src/protocol/vault.js';
 import { openEnvelope } from '../../src/protocol/envelope.js';
-import { befriend, connected, dataDirText, makeClient, networkText, PASSWORDS, sentPackets, startServer, waitFor } from '../helpers.js';
+import { befriend, connected, dataDirText, deliver, makeClient, networkText, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
 
 // Runs the OPAQUE client against the server's own stored record: this is exactly the offline
 // guessing attack available to someone holding the database AND the OPAQUE server setup.
@@ -211,5 +211,46 @@ test('one active device per account; a server rollback of the vault is detected 
     await assert.rejects(third.login('alice', PASSWORDS.alice), (error) => error.code === 'vault_rollback');
   } finally {
     await env.close();
+  }
+});
+
+test('an account re-created under the same name after a wipe logs in on the same device; an old copy of the earlier account is still a rollback', async () => {
+  await opaque.ready;
+  const opaqueServerSetup = opaque.server.createSetup(); // one host, before and after its data loss
+  const first = await startServer({ opaqueServerSetup });
+  const storage = makeClient(first.base).storage;
+  let oldAccount;
+  try {
+    const { alice, bob } = await setupUsers(first.base);
+    const device = makeClient(first.base, { storage });
+    oldAccount = structuredClone(first.server.store.users.alice); // version 1 of the first account
+    await alice.logout();
+    await device.login('alice', PASSWORDS.alice);
+    await connected(device);
+    for (let i = 0; i < 3; i += 1) await deliver(device, bob, `advance ${i}`);
+    assert.ok(first.server.store.users.alice.vault.version > 1);
+    await device.logout();
+  } finally {
+    await first.close();
+  }
+
+  // The host loses every account (as a free hosting plan does on redeploy); alice signs up again.
+  const second = await startServer({ opaqueServerSetup });
+  try {
+    const again = makeClient(second.base, { storage });
+    await again.register('alice', PASSWORDS.alice);
+    await again.logout();
+    const device = makeClient(second.base, { storage });
+    await device.login('alice', PASSWORDS.alice); // version 1 of a new identity: not a rollback
+    assert.equal(device.username, 'alice');
+    await device.logout();
+
+    // A malicious server swaps in the earlier account's old record: same name, same password, but a
+    // version this device has already seen exceeded for that identity.
+    second.server.store.users.alice = oldAccount;
+    const victim = makeClient(second.base, { storage });
+    await assert.rejects(victim.login('alice', PASSWORDS.alice), (error) => error.code === 'vault_rollback');
+  } finally {
+    await second.close();
   }
 });

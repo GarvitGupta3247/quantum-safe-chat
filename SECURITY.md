@@ -258,7 +258,11 @@ each run against the real server and real `ChatClient` code paths:
 5. **OPAQUE itself is not post-quantum.** A future quantum adversary holding recorded login
    transcripts could recover the OPRF key and mount Argon2id-bounded offline guessing. Strong
    passwords remain important.
-6. **Vault rollback** is detected only on a device that has previously seen a newer version.
+6. **Vault rollback** is detected only on a device that has previously seen a newer version. The
+   device remembers the highest version per account identity (username + identity fingerprint), so
+   an account re-created under the same name after the server lost its data starts fresh, while an
+   old copy of the earlier account is still refused. Counters saved before v0.7.2 were per username
+   only; they are discarded at the next login, so that device starts counting again from there.
 7. **Signatures remove deniability**: a recipient can prove to a third party that the sender signed
    a message. This was a deliberate requirement (audit F3) and differs from Signal.
 8. **Library maturity**: mlkem-native and mldsa-native are PQCA projects with formal verification
