@@ -731,13 +731,42 @@ html.intro-lock { overflow: hidden; }
 
 .composer { display: flex; flex-direction: column; gap: var(--spacing-8); padding: var(--spacing-12) var(--spacing-16) var(--spacing-16); border-top: 0.8px solid var(--color-hairline-black); }
 .composer-row { display: flex; align-items: flex-end; gap: var(--spacing-8); }
-.composer textarea {
-  min-width: 0; flex: 1; min-height: var(--spacing-48); max-height: 10rem; padding: var(--spacing-12) var(--spacing-20); resize: none; field-sizing: content;
-  border-radius: var(--radius-clip); border: 0.8px solid var(--color-hairline-black); background-color: var(--color-cream); line-height: 1.32;
+.composer-input {
+  display: grid; position: relative; min-width: 0; flex: 1;
+  border-radius: var(--radius-clip); border: 0.8px solid var(--color-hairline-black); background-color: var(--color-cream);
   transition: border-color 150ms ease;
 }
-.composer textarea:focus { outline: none; border-color: var(--color-signal-orange); }
-.composer textarea:disabled { opacity: 0.6; }
+.composer-input:focus-within { border-color: var(--color-signal-orange); }
+.composer-input[data-disabled] { opacity: 0.6; }
+/* The mirror and the textarea share one grid cell and identical text metrics. The mirror sizes the
+   box (so it grows with the text on every browser); the textarea on top shows only the caret and
+   selection, and the mirror shows the formatted text. */
+.composer-mirror, .composer-input textarea {
+  grid-area: 1 / 1; box-sizing: border-box; width: 100%; min-height: var(--spacing-48); max-height: 10rem; margin: 0; border: 0;
+  padding: var(--spacing-12) var(--spacing-20); font: inherit; letter-spacing: inherit; line-height: 1.32; text-align: start;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; tab-size: 4;
+}
+.composer-mirror { overflow: hidden; color: var(--color-ink-black); pointer-events: none; }
+.composer-input textarea {
+  height: 100%; resize: none; overflow-y: auto; scrollbar-width: none; background: transparent; outline: none;
+  color: transparent; caret-color: var(--color-ink-black); -webkit-text-fill-color: transparent; appearance: none;
+}
+.composer-input textarea::-webkit-scrollbar { display: none; }
+.composer-input textarea::placeholder { color: var(--color-ember-ink); -webkit-text-fill-color: var(--color-ember-ink); opacity: 0.7; }
+.composer-input textarea::selection { background-color: rgba(255, 92, 0, 0.28); }
+/* Formatting in the composer keeps every glyph's width (so the caret stays aligned): bold is drawn
+   with a stroke instead of a heavier weight, and code is tinted instead of switching fonts. */
+.fmt-mark { color: var(--color-ember-ink); opacity: 0.55; }
+.fmt-placeholder { visibility: hidden; }
+.fmt-b { -webkit-text-stroke: 0.04em currentColor; }
+.fmt-i { font-style: italic; }
+.fmt-s { text-decoration: line-through; }
+.fmt-code { border-radius: 4px; background-color: var(--color-sand); }
+.format-hint { display: none; font-family: var(--font-mono); opacity: 0.8; }
+@media (min-width: 768px) { .format-hint { display: inline; } }
+.bubble strong { font-weight: 700; }
+.bubble code { padding: 0 0.25em; border-radius: 4px; background-color: rgba(0, 0, 0, 0.08); font-family: var(--font-mono); font-size: 0.88em; }
+.bubble code.fmt-pre { display: block; margin: var(--spacing-4) 0; padding: var(--spacing-8) var(--spacing-12); white-space: pre-wrap; }
 .send-button { width: var(--spacing-48); height: var(--spacing-48); }
 .composer-meta { display: flex; justify-content: space-between; gap: var(--spacing-12); font-size: var(--text-12); line-height: 1.67; color: var(--color-ember-ink); }
 .composer-meta span:first-child { display: inline-flex; align-items: center; gap: var(--spacing-4); }

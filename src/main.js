@@ -9,6 +9,11 @@ import { runSelfTests } from './research/selftests.js';
 import { cta, renderLanding } from './site/landing.js';
 import { journeyMarkup, mountJourney } from './site/journey.js';
 import { ALGORITHMS, buildResearchReport } from './research/report.js';
+import { formatEditorHtml, formatMessageHtml } from './format.js';
+
+// Phones and tablets have no Shift key to reach for: there Return adds a line and the send button
+// sends. With a keyboard, Enter sends and Shift+Enter adds a line.
+const touchKeyboard = () => globalThis.matchMedia?.('(pointer: coarse)').matches ?? false;
 
 const root = document.querySelector('#app');
 const encoder = new TextEncoder();
@@ -441,7 +446,7 @@ function renderMessages() {
     try { day = new Date(message.sentAt).toDateString(); } catch { /* invalid date */ }
     const divider = day && day !== lastDay ? `<div class="day-divider"><span>${escapeHtml(new Date(message.sentAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</span></div>` : '';
     lastDay = day || lastDay;
-    return `${divider}<article class="message-row ${mine ? 'mine' : 'theirs'}${message.status === 'failed' ? ' decrypt-error' : ''}${fresh ? ' fresh' : ''}">${mine ? '' : avatar(message.from, 'tiny')}<div class="message-stack"><div class="message-meta"><span class="who">${escapeHtml(mine ? 'You' : message.from)}</span><time>${escapeHtml(formatTime(message.sentAt))}</time></div><div class="bubble">${escapeHtml(message.text)}</div><div class="message-badges">${messageBadges(message, mine)}</div></div></article>`;
+    return `${divider}<article class="message-row ${mine ? 'mine' : 'theirs'}${message.status === 'failed' ? ' decrypt-error' : ''}${fresh ? ' fresh' : ''}">${mine ? '' : avatar(message.from, 'tiny')}<div class="message-stack"><div class="message-meta"><span class="who">${escapeHtml(mine ? 'You' : message.from)}</span><time>${escapeHtml(formatTime(message.sentAt))}</time></div><div class="bubble">${formatMessageHtml(message.text)}</div><div class="message-badges">${messageBadges(message, mine)}</div></div></article>`;
   }).join('');
   list.scrollTop = list.scrollHeight;
 }
@@ -571,8 +576,8 @@ function renderChatWorkspace() {
         <div class="chat-notices">${notices}${renderIdentityPanels(activeUser)}</div>
         <div id="messageList" class="message-list" aria-live="polite"></div>
         <form id="composer" class="composer">
-          <div class="composer-row"><textarea id="messageInput" maxlength="${MAX_TEXT_LENGTH}" rows="1" placeholder="${canSend ? 'Write an end-to-end encrypted message…' : 'Sending is unavailable for this contact'}" ${canSend ? '' : 'disabled'}></textarea><button id="sendButton" class="round-button send-button" type="submit" aria-label="Send message" ${canSend && !state.sending ? '' : 'disabled'}>${ICONS.send}</button></div>
-          <div class="composer-meta"><span>${ICONS.lock}Signed + encrypted in this browser before it leaves</span><span class="char-count">${state.draft.length}/${MAX_TEXT_LENGTH}</span></div>
+          <div class="composer-row"><div class="composer-input" ${canSend ? '' : 'data-disabled'}><div class="composer-mirror" aria-hidden="true"></div><textarea id="messageInput" maxlength="${MAX_TEXT_LENGTH}" rows="1" enterkeyhint="${touchKeyboard() ? 'enter' : 'send'}" placeholder="${canSend ? 'Write an end-to-end encrypted message…' : 'Sending is unavailable for this contact'}" ${canSend ? '' : 'disabled'}></textarea></div><button id="sendButton" class="round-button send-button" type="submit" aria-label="Send message" ${canSend && !state.sending ? '' : 'disabled'}>${ICONS.send}</button></div>
+          <div class="composer-meta"><span>${ICONS.lock}Signed + encrypted in this browser before it leaves</span><span class="format-hint" title="Formatting">*bold* _italic_ ~strike~ \`code\`</span><span class="char-count">${state.draft.length}/${MAX_TEXT_LENGTH}</span></div>
         </form>
       </section>
       ${renderInspector(activeUser)}
@@ -972,7 +977,18 @@ function bindView() {
   const textarea = root.querySelector('#messageInput');
   if (!textarea) return;
   textarea.value = state.draft;
+  // The formatted copy behind the transparent textarea: same text, same box, so *bold* turns bold
+  // where you type it while the textarea keeps native typing, autocorrect and selection.
+  const mirror = root.querySelector('.composer-mirror');
+  const paint = () => {
+    // When empty, an invisible copy of the placeholder sizes the box so a wrapped placeholder fits.
+    mirror.innerHTML = textarea.value ? formatEditorHtml(textarea.value) : `<span class="fmt-placeholder">${escapeHtml(textarea.placeholder)}</span>`;
+    mirror.scrollTop = textarea.scrollTop;
+  };
+  paint();
+  textarea.addEventListener('scroll', () => { mirror.scrollTop = textarea.scrollTop; });
   textarea.addEventListener('input', () => {
+    paint();
     state.draft = textarea.value;
     if (state.active) state.drafts[state.active] = state.draft;
     const count = root.querySelector('.char-count');
@@ -980,7 +996,7 @@ function bindView() {
   });
   textarea.addEventListener('keydown', (event) => {
     // Enter sends; Shift+Enter inserts a newline. Ignore Enter while an IME composition is active.
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !touchKeyboard()) {
       event.preventDefault();
       root.querySelector('#composer')?.requestSubmit();
     }
