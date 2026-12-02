@@ -5,6 +5,7 @@
 // Tailwind can see them; scroll-linked values are written through the CSSOM.
 import { about, algorithms, cycle, faq, features, footer, hero, how, intro, nav, site } from './content.js';
 import { algoArt, art, faqArt, heroScene, howIcons } from './art.js';
+import { journeyMarkup, mountJourney } from './journey.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -226,6 +227,10 @@ function howMarkup() {
         <p class="how-pill rounded-pill hairline border-signal-orange bg-off-white px-16 py-12 text-14 leading-140 text-ember-ink" data-how-pill>${esc(step.text)}</p>
       </li>`).join('')}
     </ol>
+    <div data-reveal class="relative mt-96 flex flex-col items-start gap-24 lg:mt-160 lg:items-center lg:text-center">
+      <p class="fade-up max-w-[34rem] text-18 leading-140 text-ember-ink">Want the full picture? Follow one message step by step: every key, every algorithm, and what the server can and cannot see.</p>
+      <div class="fade-up ${D[120]}">${cta('Follow one message', { href: '#journey' })}</div>
+    </div>
   </section>`;
 }
 
@@ -404,8 +409,11 @@ function playIntro(host) {
 
 // ---------------------------------------------------------------------------------------------
 /** Renders the landing page into `root`; returns a cleanup function. `intro` plays the loader. */
-export function renderLanding(root, { intro: withIntro = false } = {}) {
-  root.innerHTML = `<div class="site">${navMarkup()}<main>${heroMarkup()}${aboutMarkup()}${showcaseMarkup()}${featuresMarkup()}${howMarkup()}${cycleMarkup()}${faqMarkup()}</main>${footerMarkup()}</div>`;
+export function renderLanding(root, { intro: withIntro = false, page = 'home' } = {}) {
+  const main = page === 'journey'
+    ? journeyMarkup({ cta: cta('Open the app') })
+    : `${heroMarkup()}${aboutMarkup()}${showcaseMarkup()}${featuresMarkup()}${howMarkup()}${cycleMarkup()}${faqMarkup()}`;
+  root.innerHTML = `<div class="site" data-page="${page}">${navMarkup()}<main>${main}</main>${footerMarkup()}</div>`;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ready = withIntro && !reduced ? playIntro(root.querySelector('.site')) : Promise.resolve();
   const cleanups = [];
@@ -508,48 +516,150 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
     if (path) path.style.strokeDashoffset = '0';
   } else if (howSection) {
     // The SVG is stretched to the section (preserveAspectRatio="none") and its stroke does not
-    // scale, so dashes are measured in screen pixels: sample the path in screen space.
-    let maxY = [];   // furthest-down point reached so far, in viewBox units (0–2000)
+    // scale, so everything is measured in screen pixels.
+    //
+    // Loose knots, like the original: level with each step the thread curls back over itself once
+    // (a loop that crosses itself, like a handwritten "l"). The loops are built into the path from
+    // the base curve on every resize, in screen space, so they stay round however the SVG stretches.
+    // Near a loop the thread slows right down (the scroll keeps going, the tip almost waits), draws
+    // the loop, and the step's icon and pill pop while it is still resting there.
+    const track = howSection.querySelector('.how-track');
+    const baseD = path?.getAttribute('d') ?? '';
+    const LOOP_R = 34;        // loop radius, px
+    const LOOP_DRIFT = 0.9;   // how far the loop moves on while it turns (x radius); >0 makes it cross itself
+    const SLOW = 0.9;         // how much the thread slows at a loop (0.9 = to 10% of its speed)
+    const SLOW_SPAN = 24;     // width of each slow zone, in units of drawing progress (0–2000)
+    const LENGTH_SHARE = 0.25; // how much drawing progress follows path length rather than depth
+    let prog = [];   // drawing progress (0–2000, strictly increasing) at each sample
     let along = [];  // on-screen length drawn up to each sample, in px
     let total = 0;
+    let loops = [];  // per step: { start, end } in scroll units (0–2000)
+    let scrollAt = null; // scrollAt[w] = scroll position (0–2000) at which progress w is reached
     const measure = () => {
-      if (!path || !path.getClientRects().length) { maxY = []; return; }
+      if (!path || !path.getClientRects().length) { prog = []; return; }
+      path.setAttribute('d', baseD);
       const box = path.ownerSVGElement.getBoundingClientRect();
       const sx = box.width / 1000;
       const sy = box.height / 2000;
-      const len = path.getTotalLength();
-      const N = 600;
-      maxY = []; along = [];
-      let prev = null; let acc = 0; let deepest = -Infinity;
-      for (let k = 0; k <= N; k += 1) {
-        const pt = path.getPointAtLength((k / N) * len);
-        if (prev) acc += Math.hypot((pt.x - prev.x) * sx, (pt.y - prev.y) * sy);
-        prev = pt;
-        deepest = Math.max(deepest, pt.y);
-        maxY.push(deepest); along.push(acc);
+      const sec = howSection.getBoundingClientRect();
+
+      // 1. Sample the base curve in screen px.
+      const baseLen = path.getTotalLength();
+      const M = 800;
+      const base = [];
+      for (let k = 0; k <= M; k += 1) {
+        const p = path.getPointAtLength((k / M) * baseLen);
+        base.push({ x: p.x * sx, y: p.y * sy });
       }
+      // 2. Where the curve first comes level with each step.
+      const anchors = steps.map((s2) => {
+        const r = s2.step.getBoundingClientRect();
+        const y = r.top + r.height * 0.35 - sec.top;
+        const k = base.findIndex((p) => p.y >= y);
+        return k === -1 ? M : k;
+      });
+      // 3. Rebuild the curve with a loop at each anchor.
+      const pts = [];
+      const marks = []; // [startIndex, endIndex] of each loop in pts
+      let k = 0;
+      for (const a of anchors) {
+        while (k < a) pts.push(base[k++]);
+        if (a >= M - 2) continue;
+        const P = base[a];
+        const Q = base[Math.min(M, a + 4)];
+        const len = Math.hypot(Q.x - P.x, Q.y - P.y) || 1;
+        const T = { x: (Q.x - P.x) / len, y: (Q.y - P.y) / len };
+        let Nn = { x: -T.y, y: T.x };
+        if (Nn.y > 0 || (Nn.y === 0 && Nn.x < 0)) Nn = { x: -Nn.x, y: -Nn.y }; // curl upwards
+        const drift = LOOP_DRIFT * LOOP_R;
+        const start = pts.length;
+        const STEPS = 48;
+        for (let i = 0; i <= STEPS; i += 1) {
+          const th = (i / STEPS) * 2 * Math.PI;
+          const fwd = LOOP_R * Math.sin(th) + (drift * th) / (2 * Math.PI);
+          const side = LOOP_R * (1 - Math.cos(th));
+          pts.push({ x: P.x + fwd * T.x + side * Nn.x, y: P.y + fwd * T.y + side * Nn.y });
+        }
+        marks.push([start, pts.length - 1]);
+        // Rejoin the curve a drift-length further on.
+        let walked = 0;
+        k = a;
+        while (k < M && walked < drift) { walked += Math.hypot(base[k + 1].x - base[k].x, base[k + 1].y - base[k].y); k += 1; }
+      }
+      while (k <= M) pts.push(base[k++]);
+      const d = `M${pts.map((p) => `${(p.x / sx).toFixed(2)} ${(p.y / sy).toFixed(2)}`).join(' L')}`;
+      path.setAttribute('d', d);
+      track?.setAttribute('d', d);
+
+      // 4. Drawing progress per point: mostly how far down the thread has got (so the tip follows
+      //    the scroll line), plus a share of path length so loops, which go back up, still draw
+      //    progressively instead of appearing at once.
+      along = []; prog = [];
+      let acc = 0; let deepest = -Infinity;
+      pts.forEach((p, i) => {
+        if (i) acc += Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y);
+        deepest = Math.max(deepest, p.y);
+        along.push(acc);
+        prog.push(deepest);
+      });
       total = acc;
+      const H = sec.height;
+      prog = prog.map((y, i) => (1 - LENGTH_SHARE) * (y / H) * 2000 + LENGTH_SHARE * (along[i] / total) * 2000);
       path.style.strokeDasharray = `${total} ${total}`;
+
+      // 5. Speed profile in progress units: slow across each loop, faster in between. scrollAt maps
+      //    progress -> scroll; the update inverts it.
+      const centres = marks.map(([s, e]) => (prog[s] + prog[e]) / 2);
+      const halfWidths = marks.map(([s, e]) => (prog[e] - prog[s]) / 2);
+      const pace = (w) => {
+        let slow = 0;
+        centres.forEach((c, i) => {
+          const dist = Math.max(0, Math.abs(w - c) - halfWidths[i]);
+          slow += Math.exp(-((dist / SLOW_SPAN) ** 2));
+        });
+        return 1 - SLOW * Math.min(1, slow);
+      };
+      scrollAt = new Float64Array(2001);
+      for (let w = 1; w <= 2000; w += 1) scrollAt[w] = scrollAt[w - 1] + 1 / pace(w - 0.5);
+      const scale = 2000 / scrollAt[2000];
+      for (let w = 0; w <= 2000; w += 1) scrollAt[w] *= scale;
+      const toScroll = (w) => scrollAt[Math.round(Math.min(2000, Math.max(0, w)))];
+      loops = marks.map(([s, e]) => ({ start: toScroll(prog[s]), end: toScroll(prog[e]), after: toScroll(prog[e]) + 130 }));
     };
     measure();
     const resizeThread = new ResizeObserver(measure);
     resizeThread.observe(howSection);
     cleanups.push(() => resizeThread.disconnect());
+    // Progress reached at scroll position u (binary search on scrollAt).
+    const progressAt = (u) => {
+      let lo = 0; let hi = 2000;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (scrollAt[mid] < u) lo = mid + 1; else hi = mid; }
+      return lo;
+    };
     updaters.push(() => {
       const rect = howSection.getBoundingClientRect();
       const line = window.innerHeight * 0.6;
-      if (maxY.length) {
-        const target = ((line - rect.top) / rect.height) * 2000;
-        let k = maxY.findIndex((y) => y >= target);
-        if (k === -1) k = maxY.length - 1;
-        const drawn = target <= maxY[0] ? 0 : along[k];
+      const threaded = prog.length && scrollAt;
+      const u = ((line - rect.top) / rect.height) * 2000; // scroll position, in viewBox units
+      if (threaded) {
+        const w = progressAt(u);
+        let k = prog.findIndex((v) => v >= w);
+        if (k === -1) k = prog.length - 1;
+        const drawn = u <= 0 || w <= prog[0] ? 0 : along[k];
         path.style.strokeDashoffset = String(total - drawn);
       }
-      for (const s2 of steps) {
-        const box = s2.step.getBoundingClientRect();
-        const t = clamp01((line - (box.top + box.height * 0.3)) / (window.innerHeight * 0.14));
+      steps.forEach((s2, i) => {
+        let t;
+        if (threaded) {
+          // Pops once its loop is drawn, while the thread is still resting there.
+          const loop = loops[i];
+          t = loop ? clamp01((u - loop.end + 6) / (loop.after - loop.end)) : 0;
+        } else {
+          const box = s2.step.getBoundingClientRect();
+          t = clamp01((line - (box.top + box.height * 0.3)) / (window.innerHeight * 0.14));
+        }
         const q = Math.round(t * 1000) / 1000;
-        if (q === s2.last) continue;
+        if (q === s2.last) return;
         s2.last = q;
         const e = q === 0 ? 0 : backOut(q, 3.5);
         s2.icon.style.width = `${(0.95 * Math.max(0, e)).toFixed(3)}em`;
@@ -557,7 +667,7 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
         s2.icon.style.opacity = String(clamp01(q * 3));
         s2.pill.style.transform = `scale(${Math.max(0, e).toFixed(3)}) rotate(${(-5 * e).toFixed(2)}deg)`;
         s2.pill.style.opacity = String(clamp01(q * 3));
-      }
+      });
     });
   }
 
@@ -578,25 +688,46 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
         const span = rect.height - window.innerHeight;
         return span > 0 ? Math.min(1, Math.max(0, -rect.top / span)) * (n - 1) : 0;
       };
+      // Each card rests for a moment before the next change (the scroll keeps going, the card waits).
+      const HOLD = 0.18;
+      const rest = (x) => {
+        const whole = Math.floor(x);
+        const f = clamp01((x - whole - HOLD) / (1 - 2 * HOLD));
+        return whole + f;
+      };
+      // Card poses: a place in the stack, and "lifted" (picked up off the top, held above it).
+      const slot = (depth, side) => ({ x: 0, y: 0, px: depth * 14, r: side * depth * 3.5, s: 1 - depth * 0.03, lift: 0 });
+      const LIFTED = { x: -5, y: -64, px: 0, r: -7, s: 1.05, lift: 1 };
+      const mix = (a, b, t) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + (b[k] - a[k]) * t]));
+      const pose = (c) => `translate(${c.x.toFixed(2)}%, calc(${c.y.toFixed(2)}% + ${c.px.toFixed(1)}px)) rotate(${c.r.toFixed(2)}deg) scale(${c.s.toFixed(3)})`;
+      const shadow = (lift) => (lift > 0.01 ? `0 ${(28 * lift).toFixed(1)}px ${(64 * lift).toFixed(1)}px rgb(0 0 0 / ${(0.22 * lift).toFixed(3)})` : '');
       updaters.push(() => {
-        const p = Math.round(progress() * 1000) / 1000;
+        const p = Math.round(rest(progress()) * 1000) / 1000;
         if (p === last) return;
         last = p;
         cardsInDeck.forEach((card, i) => {
           const d = i - p;
-          let transform;
+          const side = i % 2 ? 1 : -1;
+          const back = slot(3, side);
+          let c;
+          let z;
           let opacity = 1;
-          if (d <= -1) { transform = 'translate(-30%, -130%) rotate(-16deg)'; opacity = 0; }
-          else if (d < 0) { const t = -d; transform = `translate(${-30 * t}%, ${-130 * t}%) rotate(${-16 * t}deg)`; opacity = 1 - t * t; }
-          else {
-            const depth = Math.min(d, 3);
-            const side = i % 2 ? 1 : -1;
-            transform = `translateY(${depth * 14}px) rotate(${side * depth * 3.5}deg) scale(${1 - depth * 0.03})`;
+          if (d <= -1) {
+            // Already read: kept at the back of the stack, the most recently read one at the very back.
+            c = back; z = 50 - i;
+          } else if (d < 0) {
+            // The card you just read is picked up and held above the stack, then tucked in behind it.
+            const t = -d;
+            if (t < 0.5) { c = mix(slot(0, side), LIFTED, power1InOut(t / 0.5)); z = 200; }
+            else { c = mix(LIFTED, back, power1InOut((t - 0.5) / 0.5)); z = 50 - i; }
+          } else {
+            c = slot(Math.min(d, 3), side); z = 100 - i;
             if (d > 3.5) opacity = 0;
           }
-          card.style.transform = transform;
+          card.style.transform = pose(c);
+          card.style.boxShadow = shadow(c.lift);
           card.style.opacity = String(opacity);
-          card.style.zIndex = String(100 - i);
+          card.style.zIndex = String(z);
           card.dataset.front = String(d > -0.5 && d <= 0.5);
         });
         const active = Math.round(p);
@@ -661,7 +792,8 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
   const logo = root.querySelector('[data-footer-logo]');
   const footerEl = root.querySelector('footer');
   if (logo && footerEl && !reduced) {
-    const spring = elasticOut(1.2, 0.35);
+    // A slow, soft spring: smaller overshoot, longer swings (about 1.2 s each), settling over 2.4 s.
+    const spring = elasticOut(1, 0.55, 64);
     let scaleY = 0.15;
     let bounced = false;
     let lastY = window.scrollY;
@@ -681,7 +813,7 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
         if (!bounced) {
           bounced = true;
           springAnim?.cancel();
-          springAnim = logo.animate([{ transform: `scaleY(${scaleY})` }, { transform: 'scaleY(1)' }], { duration: 1400, easing: spring, fill: 'forwards' });
+          springAnim = logo.animate([{ transform: `scaleY(${scaleY})` }, { transform: 'scaleY(1)' }], { duration: 2400, easing: spring, fill: 'forwards' });
           scaleY = 1;
         }
         return;
@@ -734,6 +866,8 @@ export function renderLanding(root, { intro: withIntro = false } = {}) {
       root.querySelector(`#${other.getAttribute('aria-controls')}`).dataset.open = String(open);
     });
   }));
+
+  if (page === 'journey') cleanups.push(mountJourney(root));
 
   return () => cleanups.forEach((fn) => fn());
 }

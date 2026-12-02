@@ -158,6 +158,35 @@ try {
     await alice.page.waitForSelector('.conversation-header .badge.verified');
   });
 
+  await step('"How it works" tab follows scrolling, survives live re-renders, and chat still works', async () => {
+    await alice.page.click('[data-view="journey"]');
+    await alice.page.waitForSelector('[data-journey-host] [data-journey-root] .jr-scene[data-active]');
+    const probe = () => alice.page.evaluate(() => ({
+      top: document.querySelector('[data-journey-host]').scrollTop,
+      active: document.querySelector('.jr-scene[data-active]')?.dataset.scene,
+      marker: document.querySelector('[data-marker]').getAttribute('transform'),
+    }));
+    // Scroll the in-app page so the "at the relay" scene (index 8) is being read.
+    await alice.page.evaluate(() => {
+      const host = document.querySelector('[data-journey-host]');
+      const card = document.querySelector('[data-scene="8"]');
+      host.scrollTop += card.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientHeight * 0.55 + card.offsetHeight * 0.3;
+    });
+    await alice.page.waitForFunction(() => document.querySelector('.jr-scene[data-active]')?.dataset.scene === '8');
+    const before = await probe();
+    assert.equal(before.marker, 'translate(400.0 160.0)', 'the packet sits at the relay');
+    // A message arriving re-renders the app shell; the journey must keep its place.
+    await alice.page.evaluate(() => { document.querySelector('.app-shell').dataset.probe = 'old'; });
+    await bob.page.fill('#messageInput', 'while you were reading');
+    await bob.page.press('#messageInput', 'Enter');
+    await alice.page.waitForFunction(() => !document.querySelector('.app-shell[data-probe]'), null, { timeout: 30000 });
+    await alice.page.waitForTimeout(300);
+    const after = await probe();
+    assert.ok(Math.abs(after.top - before.top) < 2 && after.active === '8', `kept place: ${JSON.stringify({ before, after })}`);
+    await alice.page.click('[data-view="chat"]');
+    await alice.page.waitForSelector('.bubble:has-text("while you were reading")', { timeout: 30000 });
+  });
+
   await step('in-browser security self-tests all pass', async () => {
     await alice.page.click('[data-view="tests"]');
     await alice.page.click('#runSecurityTests');

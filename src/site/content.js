@@ -8,7 +8,7 @@ export const site = {
 
 export const nav = [
   { label: 'Features', href: '#features' },
-  { label: 'How it works', href: '#how' },
+  { label: 'How it works', href: '#journey' },
   { label: 'Timeline', href: '#timeline' },
   { label: 'FAQ', href: '#faq' },
 ];

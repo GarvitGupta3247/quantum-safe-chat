@@ -1,3 +1,5 @@
+import '@fontsource-variable/bricolage-grotesque/standard.css';
+import '@fontsource-variable/inter-tight/wght.css';
 import './style.css';
 import { kemDecapsulate, kemEncapsulate, kemKeypair } from './protocol/primitives.js';
 import { ChatClient } from './protocol/client.js';
@@ -6,6 +8,7 @@ import { checkPassword, PASSWORD_MIN_LENGTH } from './protocol/password.js';
 import { removeLegacyLocalKey, scanLegacyLocalKeys } from './protocol/legacy.js';
 import { runSelfTests } from './research/selftests.js';
 import { cta, renderLanding } from './site/landing.js';
+import { journeyMarkup, mountJourney } from './site/journey.js';
 import { ALGORITHMS, buildResearchReport } from './research/report.js';
 
 const root = document.querySelector('#app');
@@ -132,17 +135,27 @@ const logotype = (href = '') => (href ? `<a href="${href}" class="logotype">Quan
 // ----- landing page and routing ---------------------------------------------------------------
 // Signed-out visitors see the landing page; #signin (or any "Open the app" link) shows sign-in.
 let leaveLanding = null;
+// The "How it works" journey inside the app: its node is kept across renderApp() calls (presence and
+// status updates re-render the shell often) so open details and scroll position survive.
+let leaveJourney = null;
+let journeyNode = null;
+const sitePage = () => (location.hash === '#journey' ? 'journey' : 'home');
 
 function showLanding({ intro = false } = {}) {
   leaveLanding?.();
-  leaveLanding = renderLanding(root, { intro: intro && (!location.hash || location.hash === '#top') });
-  if (location.hash && location.hash !== '#top') root.querySelector(location.hash)?.scrollIntoView();
+  leaveJourney?.();
+  leaveJourney = null;
+  const page = sitePage();
+  leaveLanding = renderLanding(root, { intro: intro && (!location.hash || location.hash === '#top'), page });
+  if (page === 'home' && location.hash && location.hash !== '#top') root.querySelector(location.hash)?.scrollIntoView();
   else window.scrollTo(0, 0);
 }
 
 function closeLanding() {
   leaveLanding?.();
   leaveLanding = null;
+  leaveJourney?.();
+  leaveJourney = null;
   window.scrollTo(0, 0);
 }
 
@@ -855,6 +868,7 @@ function renderView() {
   if (state.view === 'benchmark') return renderBenchmarkView();
   if (state.view === 'tests') return renderSecurityTestsView();
   if (state.view === 'account') return renderAccountView();
+  if (state.view === 'journey') return '<main class="tool-page journey-host" data-journey-host></main>';
   return renderChatWorkspace();
 }
 
@@ -956,7 +970,9 @@ function renderApp() {
   const connected = state.status === 'Connected' || state.status === 'Delivered to relay';
   const statusClass = connected ? 'good' : /reconnect|Disconnected|rejected|Could not|Not sent/i.test(state.status) ? 'bad' : 'neutral';
   const online = state.users.filter((user) => user.online).length;
-  const nav = [['chat', 'Messages'], ['trace', 'Crypto Trace'], ['benchmark', 'Benchmark Lab'], ['tests', 'Security Tests'], ['account', 'Account']];
+  const nav = [['chat', 'Messages'], ['trace', 'Crypto Trace'], ['journey', 'How it works'], ['benchmark', 'Benchmark Lab'], ['tests', 'Security Tests'], ['account', 'Account']];
+  leaveJourney?.();
+  leaveJourney = null;
   root.innerHTML = `
     <div class="app-shell ${entering ? 'view-enter' : ''}" data-screen="${state.view}">
       <header class="topbar">
@@ -980,6 +996,16 @@ function renderApp() {
     renderApp();
   }));
   bindView();
+  const journeyHost = root.querySelector('[data-journey-host]');
+  if (journeyHost) {
+    if (!journeyNode) {
+      const holder = document.createElement('div');
+      holder.innerHTML = journeyMarkup();
+      journeyNode = holder.firstElementChild;
+    }
+    journeyHost.append(journeyNode);
+    leaveJourney = mountJourney(journeyNode, { scroller: journeyHost });
+  }
   const list = root.querySelector('.contact-list');
   if (list) list.scrollTop = contactScroll;
   const page = root.querySelector('.tool-page');
@@ -1021,7 +1047,7 @@ async function start() {
       showAuth('', '', pendingMode);
       pendingMode = 'login';
       root.querySelector('#username')?.focus({ preventScroll: true });
-    } else if (!leaveLanding && !root.querySelector('.site')) {
+    } else if (root.querySelector('.site')?.dataset.page !== sitePage()) {
       showLanding();
     }
   });

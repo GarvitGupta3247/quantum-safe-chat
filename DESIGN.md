@@ -13,88 +13,97 @@ colors:
   hairline-black: "rgba(0, 0, 0, 0.2)"
 typography:
   display:
-    fontFamily: "Mdnichrome, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 80"
     fontSize: "8rem"
     fontWeight: 700
     lineHeight: 0.8
   headline-xl:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "6.25rem"
     fontWeight: 400
     lineHeight: 0.85
   headline-lg:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "5rem"
     fontWeight: 400
     lineHeight: 1.05
   headline-stack:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "5rem"
     fontWeight: 400
     lineHeight: 0.85
     letterSpacing: "-1px"
   headline-md:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "4rem"
     fontWeight: 400
     lineHeight: 0.8
   headline-sm:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "3.25rem"
     fontWeight: 400
     lineHeight: 0.95
   headline-sm-bold:
-    fontFamily: "Mdnichrome, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 80"
     fontSize: "3.25rem"
     fontWeight: 700
     lineHeight: 1
   title:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "2rem"
     fontWeight: 400
     lineHeight: 1
   title-display:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "1.5rem"
     fontWeight: 500
     lineHeight: 0.8
   body-lg:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "1.5rem"
     fontWeight: 400
     lineHeight: 1.2
   body:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "1.125rem"
     fontWeight: 400
     lineHeight: 1.32
   body-strong:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "1.125rem"
     fontWeight: 500
     lineHeight: 1.4
   eyebrow:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "1.125rem"
     fontWeight: 500
     lineHeight: 1
   marquee:
-    fontFamily: "Mdnichrome Dark, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque Variable, Arial, sans-serif"
+    fontVariationSettings: "\"wght\" 800, \"wdth\" 90"
     fontSize: "1.125rem"
     fontWeight: 400
     lineHeight: 1.2
   body-sm:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.4
   label:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "0.875rem"
     fontWeight: 500
     lineHeight: 1.2
   caption:
-    fontFamily: "Neue Montreal, Arial, sans-serif"
+    fontFamily: "Inter Tight Variable, Arial, sans-serif"
     fontSize: "0.75rem"
     fontWeight: 400
     lineHeight: 1.67
@@ -192,7 +201,7 @@ components:
 
 **Creative North Star: "The Loud Letterpress"**
 
-A branding studio that talks like a poster. Display type does the shouting: a condensed, rounded grotesk (Mdnichrome) set enormous, in capitals, with line height tucked below 1 so lines nearly touch. Everything around it is calm: warm cream paper, black pill buttons, a single signal orange that carries the brand. Personality comes from hand-drawn orange line art, playful illustration, tilted pills that sit across the headline, and copy with a wink ("Looking suspiciously good").
+A branding studio that talks like a poster. Display type does the shouting: a condensed, rounded grotesk (Bricolage Grotesque, narrowed; the original uses the commercial MD Nichrome) set enormous, in capitals, with line height tucked below 1 so lines nearly touch. Everything around it is calm: warm cream paper, black pill buttons, a single signal orange that carries the brand. Personality comes from hand-drawn orange line art, playful illustration, tilted pills that sit across the headline, and copy with a wink ("Looking suspiciously good").
 
 The system is flat. There are no shadows; depth comes from colour blocks, overlapping elements, hairline borders and scroll-driven motion. The page is a sequence of pinned, choreographed sections rather than a grid of cards.
 
@@ -233,9 +242,9 @@ A single hot accent on paper-warm neutrals, with black doing the structural work
 
 ## Typography
 
-**Display Font:** Mdnichrome, Bold (with Arial)
-**Headline Font:** Mdnichrome Dark, Regular (with Arial)
-**Body Font:** Neue Montreal, Regular and Medium (with Arial)
+**Display Font:** Bricolage Grotesque (OFL), weight 800, width 80 — stands in for MD Nichrome Bold (with Arial)
+**Headline Font:** Bricolage Grotesque (OFL), weight 800, width 90 — stands in for MD Nichrome Dark (with Arial)
+**Body Font:** Inter Tight (OFL), 400 and 500 — stands in for Neue Montreal (with Arial)
 
 **Character:** A chunky, rounded condensed display face with real swagger, paired with a neutral Swiss-style grotesk that stays out of the way.
 
@@ -315,7 +324,7 @@ Pills everywhere: buttons, nav links, tags and description bubbles use a 100px r
 ## Do's and Don'ts
 
 ### Do:
-- **Do** set display type in uppercase Mdnichrome at 0.8–0.95 line height.
+- **Do** set display type in uppercase Bricolage Grotesque (display axes) at 0.8–0.95 line height.
 - **Do** make every interactive element a pill or a circle.
 - **Do** keep surfaces flat; use colour fields and overlap for depth.
 - **Do** write text on light surfaces in ember ink or black, and text on orange in black.

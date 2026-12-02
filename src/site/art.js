@@ -7,7 +7,7 @@
 const n = (v) => Math.round(v * 10) / 10;
 
 /** A closed wobbly circle: hand-drawn rather than geometric. */
-function wobble(cx, cy, r, { waves = 9, depth = 0.05, steps = 72 } = {}) {
+export function wobble(cx, cy, r, { waves = 9, depth = 0.05, steps = 72 } = {}) {
   const pts = [];
   for (let i = 0; i < steps; i += 1) {
     const a = (i / steps) * Math.PI * 2;
@@ -18,7 +18,7 @@ function wobble(cx, cy, r, { waves = 9, depth = 0.05, steps = 72 } = {}) {
 }
 
 /** Ratchet wheel: sawtooth teeth that only lean one way. */
-function ratchet(cx, cy, outer, inner, teeth) {
+export function ratchet(cx, cy, outer, inner, teeth) {
   const pts = [];
   for (let i = 0; i < teeth; i += 1) {
     const a0 = (i / teeth) * Math.PI * 2;

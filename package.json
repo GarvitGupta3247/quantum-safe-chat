@@ -21,6 +21,8 @@
     "start:tls": "node -e \"process.env.TLS_KEY_FILE ??= 'certs/local-key.pem'; process.env.TLS_CERT_FILE ??= 'certs/local-cert.pem'; import('./server/index.js')\""
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "5.3.0",
+    "@fontsource-variable/inter-tight": "5.3.0",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
