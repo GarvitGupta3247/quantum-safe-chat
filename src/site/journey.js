@@ -1,21 +1,15 @@
-// "How it works": one message's journey, told in ten scroll-driven scenes (content in
-// journey-content.js, where every claim names the code that backs it).
+// "How it works": a short explainer film (a low-poly 3D world, journey-world.js) that plays inside a
+// video frame with play/pause, a scrubber and chapters (journey-story.js). Everything behind it
+// (every algorithm, every claim with its code evidence and status) sits in one closed "For the
+// technical reader" section.
 //
-// Layout: the scene cards scroll; beside them (above them on phones) a sticky stage shows the two
-// devices, the relay and the packet's route. Everything on the stage is a pure function of scroll
-// position, so it advances as you read, stops when you stop, and runs backwards when you scroll up.
-// Nothing plays on a timer. With reduced motion the stage snaps between finished scenes instead.
-//
-// Used by the public site (#journey, scrolling the window) and inside the app (the "How it works"
-// tab, scrolling .tool-page). CSP: no style attributes in markup; per-frame values are SVG
-// attributes or CSSOM writes.
-import { ratchet, wobble } from './art.js';
+// Used by the public site (#journey) and the app's "How it works" tab. CSP: no style attributes in
+// markup; per-frame values go through the CSSOM.
 import { ALGORITHMS, INTRO, LEDGER, SCENES, SERVER_VIEW, STATUS } from './journey-content.js';
+import { SHOTS } from './journey-story.js';
+import { wobble } from './art.js';
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
-const smooth = (t) => t * t * (3 - 2 * t);
-const lerp = (a, b, t) => a + (b - a) * t;
 const num = (i) => String(i + 1).padStart(2, '0');
 const ALGO = Object.fromEntries(ALGORITHMS.map((a) => [a.id, a]));
 
@@ -85,149 +79,6 @@ export const ICONS = {
 const icon = (id, cls = '') => `<svg class="feature-art jr-icon jr-palette ${cls}" viewBox="0 0 120 120" aria-hidden="true" focusable="false">${ICONS[id]()}</svg>`;
 
 // ---------------------------------------------------------------------------------------------
-// The stage: an 800×640 picture. Overlay layers are named in each scene's stage.show; inside a
-// layer, [data-fx] elements are driven by that scene's reading progress (data-win picks the slice).
-const ROUTE = 'M150 440 L150 330 C 160 200, 290 150, 400 160 C 510 150, 640 200, 650 330 L650 440';
-const ARC = 'M150 330 C 160 200, 290 150, 400 160 C 510 150, 640 200, 650 330';
-const win = (a, b) => `data-win="${a} ${b}"`;
-const label = (x, y, text, anchor = 'middle', cls = '') => `<text class="jr-label ${cls}" x="${x}" y="${y}" text-anchor="${anchor}">${esc(text)}</text>`;
-const keyShape = '<circle class="a-paper a-line" r="11"/><circle class="a-ink" r="3.5"/><path class="a-line" d="M11 0 H42 M32 0 V10 M40 0 V8"/>';
-
-function device(x, name, node) {
-  return `<g class="jr-node" data-node="${node}">
-    <rect class="a-paper a-line" x="${x - 80}" y="300" width="160" height="250" rx="28"/>
-    <rect class="jr-screen a-line" x="${x - 64}" y="330" width="128" height="176" rx="14"/>
-    <circle class="a-ink" cx="${x}" cy="528" r="6"/>
-    ${label(x, 590, name)}
-  </g>`;
-}
-
-function stageSvg() {
-  const badge = (cx, w) => `<g data-fx="pop" data-pop="${cx} 404" ${w}>
-      <path class="a-paper a-line" d="${wobble(cx, 404, 34, { waves: 12, depth: 0.06, steps: 60 })}"/>
-      <path class="a-ink" d="M${cx} 384 a20 20 0 0 0 0 40 Z"/><path class="a-fill a-line" d="M${cx} 384 a20 20 0 0 1 0 40 Z"/>
-    </g>`;
-  const check = (w) => `<path class="a-line jr-check" data-fx="fade" ${w} d="M-8 0 l6 6 l12 -12"/>`;
-  const tiles = [['a-paper', 'X25519, signed'], ['a-fill', 'ML-KEM-768, signed'], ['a-paper jr-dashed', 'one-time, if available']];
-  const strands = [368, 396, 424, 452];
-  const checks = ['both signatures valid', 'identity matches pin', 'not seen before', 'decrypted, keys deleted'];
-  return `
-  <svg class="jr-svg feature-art jr-palette" viewBox="0 0 800 640" aria-hidden="true" focusable="false">
-    <defs><pattern id="jr-hatch" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path class="jr-hatch-line" d="M0 0 V9"/></pattern></defs>
-
-    <g class="jr-layer" data-layer="tunnel">
-      <path class="jr-tunnel" d="${ARC}"/>
-      <path class="jr-tunnel-edge" d="${ARC}"/>
-      ${label(400, 42, 'TLS 1.3 · X25519MLKEM768, in HTTPS mode', 'middle', 'jr-small')}
-    </g>
-    <path class="jr-route-track" data-route d="${ROUTE}"/>
-    <path class="jr-route-trail" data-trail d="${ROUTE}"/>
-
-    <g class="jr-node" data-node="server">
-      <path class="jr-cloud a-line" d="${wobble(400, 140, 80, { waves: 7, depth: 0.07 })}"/>
-      ${[164, 138, 112].map((y) => `<ellipse class="a-paper a-line" cx="400" cy="${y}" rx="42" ry="12"/>`).join('')}
-      ${label(400, 250, 'Relay server')}
-    </g>
-    ${device(150, 'Your device', 'sender')}
-    ${device(650, 'Their device', 'recipient')}
-
-    <g class="jr-layer" data-layer="draft">
-      <rect class="a-paper a-line" x="296" y="340" width="208" height="128" rx="18"/>
-      <path class="jr-ink-stroke jr-draw" pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(0, 0.4)} d="M322 378 H468"/>
-      <path class="jr-ink-stroke jr-draw" pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(0.25, 0.65)} d="M322 404 H448"/>
-      <path class="jr-ink-stroke jr-draw" pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(0.5, 0.9)} d="M322 430 H400"/>
-      ${label(400, 500, 'plaintext, in this browser only', 'middle', 'jr-small')}
-    </g>
-
-    <g class="jr-layer" data-layer="vault">
-      <path class="jr-dash" d="M400 262 V336"/>
-      <g data-fx="move" data-move="400 268 400 318" ${win(0, 0.5)}><rect class="jr-hatched a-line" x="-28" y="-12" width="56" height="24" rx="6"/></g>
-      ${label(438, 296, 'encrypted vault', 'start', 'jr-small')}
-      <rect class="a-fill a-line" x="330" y="338" width="140" height="132" rx="18"/>
-      <circle class="a-paper a-line" cx="400" cy="404" r="36"/>
-      <g data-fx="spin" data-spin="400 404 300" ${win(0.2, 0.8)}><path class="a-line" d="M400 376 V390 M400 418 V432 M372 404 H386 M414 404 H428"/></g>
-      <circle class="a-ink" cx="400" cy="404" r="7"/>
-      <g data-fx="fade" ${win(0.7, 1)}><g transform="translate(372 508)">${keyShape}</g>${label(426, 512, 'keys open here', 'start', 'jr-small')}</g>
-    </g>
-
-    <g class="jr-layer" data-layer="identity">
-      <path class="jr-ink-thin jr-draw" pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(0, 0.4)} d="M232 424 C 270 424, 290 404, 312 404"/>
-      <path class="jr-ink-thin jr-draw" pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(0, 0.4)} d="M568 424 C 530 424, 510 404, 488 404"/>
-      ${badge(346, win(0.15, 0.5))}${badge(454, win(0.3, 0.65))}
-      <path class="a-line" data-fx="fade" ${win(0.6, 0.85)} d="M390 398 H410 M390 410 H410"/>
-      <g data-fx="fade" ${win(0.65, 1)}>
-        ${[0, 1].map((r) => [0, 1, 2, 3, 4, 5].map((c) => `<rect class="a-ink" x="${343 + c * 20}" y="${458 + r * 18}" width="14" height="11" rx="3"/>`).join('')).join('')}
-        ${label(400, 516, 'same safety number on both screens', 'middle', 'jr-small')}
-      </g>
-    </g>
-
-    <g class="jr-layer" data-layer="prekeys">
-      ${tiles.map(([cls, text], k) => `
-      <g data-fx="move" data-move="400 214 296 ${370 + k * 44}" ${win(k * 0.18, 0.5 + k * 0.18)}>
-        <rect class="${cls} a-line" x="-26" y="-16" width="52" height="32" rx="8"/>${check(win(0.6 + k * 0.12, 0.72 + k * 0.12))}
-      </g>
-      <g data-fx="fade" ${win(0.6 + k * 0.12, 0.75 + k * 0.12)}>${label(334, 375 + k * 44, text, 'start', 'jr-small')}</g>`).join('')}
-    </g>
-
-    <g class="jr-layer" data-layer="handshake">
-      ${strands.map((y, i) => `
-      ${label(292, y + 5, `DH${i + 1}`, 'end', 'jr-small jr-mono')}
-      <path class="jr-ink-thin ${i === 3 ? 'jr-optional' : 'jr-draw'}" ${i === 3 ? `data-fx="fade" ${win(0.3, 0.6)}` : `pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(i * 0.1, 0.5 + i * 0.1)}`} d="M300 ${y} C 380 ${y}, 420 420, 468 420"/>`).join('')}
-      ${label(292, 495, 'ML-KEM', 'end', 'jr-small jr-mono')}
-      <path class="a-trace jr-strong jr-draw" pathLength="1" stroke-dashoffset="1" data-fx="draw" ${win(0.2, 0.75)} d="M300 490 C 380 490, 420 420, 468 420"/>
-      <g data-fx="pop" data-pop="468 420" ${win(0.72, 0.9)}><circle class="a-ink" cx="468" cy="420" r="13"/></g>
-      <g data-fx="move" data-move="468 420 500 360" ${win(0.8, 1)}><g data-fx="fade" ${win(0.8, 0.9)}>${keyShape}</g></g>
-      <g data-fx="fade" ${win(0.85, 1)}>${label(430, 530, 'one shared secret', 'middle', 'jr-small')}</g>
-    </g>
-
-    <g class="jr-layer" data-layer="ratchet">
-      <g data-fx="spin" data-spin="368 412 150" ${win(0, 1)}><path class="a-paper a-line" d="${ratchet(368, 412, 62, 48, 12)}"/></g>
-      <circle class="a-ink" cx="368" cy="412" r="11"/>
-      <g data-fx="spin" data-spin="474 462 -225" ${win(0, 1)}><path class="a-fill a-line" d="${ratchet(474, 462, 40, 30, 9)}"/></g>
-      <circle class="a-paper a-line" cx="474" cy="462" r="9"/>
-      ${[0, 1, 2, 3].map((k) => `
-      <g data-fx="fadeout" ${win(k * 0.22 + 0.24, k * 0.22 + 0.34)}${k === 3 ? ' data-keep' : ''}><g data-fx="fade" ${win(k * 0.22, k * 0.22 + 0.1)}>
-        <rect class="a-fill a-line" x="${330 + k * 36}" y="320" width="24" height="18" rx="5"/></g></g>`).join('')}
-      ${label(400, 306, 'one key per message, then deleted', 'middle', 'jr-small')}
-      ${label(368, 504, 'Double Ratchet', 'middle', 'jr-small')}
-      ${label(474, 530, 'ML-KEM ratchet', 'middle', 'jr-small')}
-    </g>
-
-    <g class="jr-layer" data-layer="seal">
-      <rect class="a-fill a-line" x="326" y="384" width="148" height="100" rx="14"/>
-      <path class="a-line" d="M326 412 H474"/>
-      ${[344, 360, 376].map((x) => `<circle class="a-ink" cx="${x}" cy="398" r="4"/>`).join('')}
-      <rect class="a-paper a-line" x="380" y="430" width="40" height="34" rx="6"/>
-      <g data-fx="move" data-move="0 -16 0 0" ${win(0, 0.4)}><path class="a-line" d="M388 430 V418 a12 12 0 0 1 24 0 V430"/></g>
-      <g data-fx="pop" data-pop="316 372" ${win(0.4, 0.7)}><path class="a-ink" d="${wobble(316, 372, 24, { waves: 10, depth: 0.07, steps: 48 })}"/><text class="jr-stamp jr-stamp-light" x="316" y="377" text-anchor="middle">Ed</text></g>
-      <g data-fx="pop" data-pop="484 372" ${win(0.55, 0.85)}><path class="a-paper a-line" d="${wobble(484, 372, 24, { waves: 10, depth: 0.07, steps: 48 })}"/><text class="jr-stamp" x="484" y="377" text-anchor="middle">ML</text></g>
-      ${label(400, 520, 'header bound in, signed twice', 'middle', 'jr-small')}
-    </g>
-
-    <g class="jr-layer" data-layer="serverView">
-      <circle class="a-paper a-line" cx="400" cy="408" r="94"/>
-      <path class="jr-ink-stroke" d="M468 474 L512 518"/>
-      <g data-fx="fade" ${win(0, 0.3)}><rect class="jr-hatched a-line" x="340" y="360" width="120" height="58" rx="12"/></g>
-      ${['who', 'when', 'size'].map((t, k) => `<g data-fx="fade" ${win(0.3 + k * 0.15, 0.45 + k * 0.15)}><rect class="jr-meta a-line" x="${333 + k * 46}" y="432" width="42" height="22" rx="11"/>${label(354 + k * 46, 447, t, 'middle', 'jr-tiny')}</g>`).join('')}
-      ${label(400, 545, 'sees routing, not content', 'middle', 'jr-small')}
-    </g>
-
-    <g class="jr-layer" data-layer="open">
-      ${checks.map((t, k) => `
-      <g transform="translate(316 ${364 + k * 38})">
-        <circle class="a-paper a-line" r="12"/>${check(win(k * 0.2, k * 0.2 + 0.15))}
-      </g>
-      <g data-fx="fade" ${win(k * 0.2, k * 0.2 + 0.15)}>${label(340, 369 + k * 38, t, 'start', 'jr-small')}</g>`).join('')}
-    </g>
-
-    <g data-marker>
-      <g data-plain><rect class="a-paper a-line" x="-30" y="-21" width="60" height="42" rx="9"/><path class="jr-ink-thin" d="M-16 -7 H16 M-16 6 H8"/></g>
-      <g data-sealed><rect class="a-fill a-line" x="-30" y="-21" width="60" height="42" rx="9"/><rect class="a-paper a-line" x="-9" y="-4" width="18" height="15" rx="3"/><path class="a-line" d="M-5 -4 V-9 a5 5 0 0 1 10 0 V-4"/></g>
-    </g>
-  </svg>`;
-}
-
-// ---------------------------------------------------------------------------------------------
 const tag = (status) => `<span class="jr-tag" data-status="${status}">${esc(STATUS[status].label)}</span>`;
 
 function sceneCard(scene, i) {
@@ -240,7 +91,7 @@ function sceneCard(scene, i) {
   const algos = scene.algos.length ? `<ul class="jr-algos" aria-label="Algorithms in this step">${scene.algos.map((id) => `<li>${icon(id)}<span><strong>${esc(ALGO[id].name)}</strong><span>${esc(ALGO[id].label)}</span></span></li>`).join('')}</ul>` : '';
   const files = [...new Set(scene.evidence.map((e) => e.file))];
   return `
-  <li class="jr-scene" data-scene="${i}" id="journey-${scene.id}">
+  <li class="jx-step" id="journey-${scene.id}">
     <article class="jr-card" aria-labelledby="jr-h-${scene.id}">
       <p class="jr-kicker"><span class="jr-num">${num(i)}</span>${esc(scene.eyebrow)}</p>
       <h3 class="jr-title font-headline" id="jr-h-${scene.id}">${esc(scene.title)}</h3>
@@ -286,214 +137,301 @@ function glossaryCard(algo) {
   </li>`;
 }
 
-/** Full markup. `cta` is optional extra HTML for the closing block (the site adds "Open the app"). */
-export function journeyMarkup({ cta = '' } = {}) {
+
+
+
+// ---------------------------------------------------------------------------------------------
+// The video: the low-poly film (journey-world.js, three.js, loaded on demand) playing inside a
+// 16:9 frame like a video. Nothing plays until the visitor presses play; then the clock runs one
+// shot every SHOT_SECONDS, with pause, a scrubber, and chapters that jump to their shot.
+const SHOT_SECONDS = 4;
+const DURATION = SHOTS.length * SHOT_SECONDS;
+
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>';
+const PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>';
+const REPLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 1-6.6 4.7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M4 4.5v5.2h5.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const EXPAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const SHRINK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const words = (text) => text.split(' ').map((w) => `<span class="jx-word">${esc(w)}</span>`).join(' ');
+
+function shotCaption(shot, i) {
   return `
-  <section class="jr" id="journey" aria-labelledby="jr-heading" data-journey-root>
-    <header class="jr-intro">
-      <p class="jr-eyebrow">${esc(INTRO.eyebrow)}</p>
-      <h1 id="jr-heading" class="jr-heading font-display">${INTRO.title.map((l) => `<span>${esc(l)}</span>`).join('')}</h1>
-      <p class="jr-lede">${esc(INTRO.lede)}</p>
+    <li class="jx-shot" data-shot-caption="${i}"${i === 0 ? ' data-on' : ''}>
+      ${shot.kicker ? `<p class="jx-cap-kicker">${esc(shot.kicker)}</p>` : ''}
+      <p class="jx-chip font-headline">${words(shot.chip)}</p>
+      <p class="jx-sub">${esc(shot.sub)}</p>
+    </li>`;
+}
+
+const callouts = () => SHOTS.flatMap((shot, i) => (shot.callouts ?? []).map((c) => `
+  <div class="jx-callout" data-callout="${c.anchor}" data-shot="${i}" data-win="${c.win[0]} ${c.win[1]}"${c.tone ? ` data-tone="${c.tone}"` : ''}>
+    <span class="jx-callout-dot"></span><span class="jx-callout-line"></span><span class="jx-callout-text">${esc(c.text)}</span>
+  </div>`)).join('');
+
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+function player() {
+  return `
+    <div class="jx-frame" data-player data-state="poster">
+      <div class="jx-screen">
+        <canvas class="jx-canvas" aria-hidden="true"></canvas>
+        <div class="jx-callouts" aria-hidden="true">${callouts()}</div>
+        <ol class="jx-captions" aria-live="polite">${SHOTS.map(shotCaption).join('')}</ol>
+        <button class="jx-big" type="button" data-big aria-label="Play the video"><span class="jx-play">${PLAY}</span></button>
+        <p class="jx-fallback" hidden>This browser has 3D graphics (WebGL) turned off, so the video cannot play. The chapters below tell the same story.</p>
+      </div>
+      <div class="jx-bar">
+        <button class="jx-toggle" type="button" data-toggle aria-label="Play">${PLAY}</button>
+        <input class="jx-seek" type="range" min="0" max="${DURATION * 10}" step="1" value="0" data-seek aria-label="Seek" aria-valuetext="0:00 of ${clock(DURATION)}">
+        <span class="jx-time" data-time>0:00 / ${clock(DURATION)}</span>
+        <button class="jx-toggle" type="button" data-full aria-label="Full screen" aria-pressed="false">${EXPAND}</button>
+      </div>
+    </div>`;
+}
+
+/** What the video walks through: the plain-language shots, as chapters that jump to their shot. */
+function chapters() {
+  return `
+    <ol class="jx-chapters" aria-label="Chapters">
+      ${SHOTS.map((shot, i) => (shot.backs?.length ? `<li><button class="jx-chapter" type="button" data-chapter="${i}"><span class="jx-chapter-num">${clock(i * SHOT_SECONDS)}</span><span>${esc(shot.chip)}</span></button></li>` : '')).join('')}
+    </ol>`;
+}
+
+function technicalNotes() {
+  return `
+  <details class="jx-deep">
+    <summary>
+      <span class="jx-deep-title font-headline">For the technical reader</span>
+      <span class="jx-deep-sub">Every algorithm, every claim with the code behind it, and what is still unproven.</span>
+    </summary>
+    <div class="jx-deep-body jr">
       <p class="jr-honesty">${esc(INTRO.honesty)}</p>
       <ul class="jr-legend" aria-label="How claims are marked">${Object.keys(STATUS).map((s) => `<li>${tag(s)}<span>${esc(STATUS[s].help)}</span></li>`).join('')}</ul>
-    </header>
-
-    <div class="jr-body">
-      <div class="jr-stage-wrap">
-        <div class="jr-stage">
-          ${stageSvg()}
-          <ul class="jr-rail" aria-hidden="true">${ALGORITHMS.map((a) => `<li data-rail="${a.id}">${icon(a.id)}<span>${esc(a.name)}</span></li>`).join('')}</ul>
-        </div>
-        <nav class="jr-stepper" aria-label="Jump to a step">
-          <ol>${SCENES.map((s, i) => `<li><button type="button" data-goto="${i}" aria-label="Step ${i + 1}: ${esc(s.title)}"><span aria-hidden="true">${num(i)}</span></button></li>`).join('')}</ol>
-        </nav>
-      </div>
-      <ol class="jr-scenes" aria-label="The journey, step by step">${SCENES.map(sceneCard).join('')}</ol>
-    </div>
-
-    <section class="jr-glossary" aria-labelledby="jr-gloss-heading">
-      <p class="jr-eyebrow">The algorithms</p>
-      <h2 id="jr-gloss-heading" class="jr-h2 font-headline">Eleven algorithms, one job each</h2>
+      <h2 class="jr-h2 font-headline">Step by step</h2>
+      <ol class="jx-steps">${SCENES.map(sceneCard).join('')}</ol>
+      <h2 class="jr-h2 font-headline">Eleven algorithms, one job each</h2>
       <ul class="jr-gloss-grid">${ALGORITHMS.map(glossaryCard).join('')}</ul>
-    </section>
-
-    <section class="jr-ledger" aria-labelledby="jr-ledger-heading">
-      <p class="jr-eyebrow">The honest ledger</p>
-      <h2 id="jr-ledger-heading" class="jr-h2 font-headline">What is built, what is drawn, what is unproven</h2>
+      <h2 class="jr-h2 font-headline">What is built, what is drawn, what is unproven</h2>
       <div class="jr-ledger-grid">
         ${Object.entries(LEDGER).map(([status, items]) => `<div class="jr-ledger-col" data-status="${status}">${tag(status)}<ul>${items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>`).join('')}
       </div>
-      <p class="jr-footnote">Not claimed anywhere: that this app is unbreakable, or definitively quantum-safe. Read the full reasoning in <code>SECURITY.md</code> and <code>THREAT_MODEL.md</code>.</p>
-      ${cta ? `<div class="jr-cta">${cta}</div>` : ''}
-    </section>
+      <p class="jr-footnote">The video is a picture, not a diagram: the islands, drone and padlocks are metaphors. Not claimed anywhere: that this app is unbreakable, or definitively quantum-safe. Full reasoning in <code>SECURITY.md</code> and <code>THREAT_MODEL.md</code>.</p>
+    </div>
+  </details>`;
+}
+
+/** Full markup. `cta` is optional extra HTML for the end (the site adds "Open the app"). */
+export function journeyMarkup({ cta = '' } = {}) {
+  return `
+  <section class="jx" id="journey" aria-labelledby="jx-heading" data-journey-root>
+    <header class="jx-head">
+      <p class="jx-kicker">${esc(INTRO.eyebrow)}</p>
+      <h1 id="jx-heading" class="jx-title font-headline">${INTRO.title.map(esc).join(' ')}</h1>
+      <p class="jx-lede">${esc(INTRO.lede)}</p>
+    </header>
+    <figure class="jx-video">
+      ${player()}
+      <figcaption>${chapters()}</figcaption>
+    </figure>
+    <div class="jx-after">
+      <p class="jx-fine">${esc(INTRO.fineprint)}</p>
+      ${cta ? `<div class="jx-cta">${cta}</div>` : ''}
+      ${technicalNotes()}
+    </div>
   </section>`;
 }
 
 // ---------------------------------------------------------------------------------------------
-function parseFx(el) {
-  const [a, b] = (el.dataset.win ?? '0 1').split(' ').map(Number);
-  const args = (el.dataset.move ?? el.dataset.spin ?? el.dataset.pop ?? '').split(' ').filter(Boolean).map(Number);
-  return { el, kind: el.dataset.fx, a, b, args, last: NaN };
-}
-
-function applyFx(fx, t) {
-  const u = smooth(clamp01((t - fx.a) / Math.max(1e-6, fx.b - fx.a)));
-  if (u === fx.last) return;
-  fx.last = u;
-  const { el, args } = fx;
-  if (fx.kind === 'draw') el.setAttribute('stroke-dashoffset', (1 - u).toFixed(4));
-  else if (fx.kind === 'fade') el.setAttribute('opacity', u.toFixed(3));
-  else if (fx.kind === 'fadeout') el.setAttribute('opacity', el.hasAttribute('data-keep') ? '1' : (1 - u).toFixed(3));
-  else if (fx.kind === 'move') el.setAttribute('transform', `translate(${lerp(args[0], args[2], u).toFixed(1)} ${lerp(args[1], args[3], u).toFixed(1)})`);
-  else if (fx.kind === 'spin') el.setAttribute('transform', `rotate(${(u * args[2]).toFixed(2)} ${args[0]} ${args[1]})`);
-  else if (fx.kind === 'pop') {
-    el.setAttribute('opacity', u.toFixed(3));
-    const s = 0.6 + 0.4 * u;
-    el.setAttribute('transform', `translate(${args[0]} ${args[1]}) scale(${s.toFixed(3)}) translate(${-args[0]} ${-args[1]})`);
-  }
-}
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const fade = (u, a, b) => Math.min(clamp01((u - a) / 0.06), b >= 1 ? 1 : clamp01((b - u) / 0.06));
 
 /**
- * Makes the journey inside `container` follow the scroll position of `scroller` (window or an
- * element). Returns a cleanup function.
+ * Makes the player in `container` work. Returns a cleanup function. The app keeps the same node
+ * across its re-renders, so it mounts once; playback pauses whenever the node leaves the page.
  */
-export function mountJourney(container, { scroller = window } = {}) {
+export function mountJourney(container, { fillOnly = false } = {}) {
   const root = container.matches('[data-journey-root]') ? container : container.querySelector('[data-journey-root]');
-  if (!root) return () => {};
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const isWindow = scroller === window;
-  const cards = [...root.querySelectorAll('[data-scene]')];
-  const n = cards.length;
-  const svg = root.querySelector('.jr-svg');
-  const route = svg.querySelector('[data-route]');
-  const trail = svg.querySelector('[data-trail]');
-  const length = route.getTotalLength();
-  trail.setAttribute('stroke-dasharray', `${length.toFixed(1)} ${length.toFixed(1)}`);
-  const marker = svg.querySelector('[data-marker]');
-  const plain = marker.querySelector('[data-plain]');
-  const sealed = marker.querySelector('[data-sealed]');
-  const nodes = [...svg.querySelectorAll('[data-node]')].map((el) => ({ el, name: el.dataset.node }));
-  const layers = [...svg.querySelectorAll('[data-layer]')].map((el) => {
-    const scenes = SCENES.map((s, i) => (s.stage.show.includes(el.dataset.layer) ? i : -1)).filter((i) => i >= 0);
-    return { el, scenes, owner: scenes[0] ?? 0, fx: [...el.querySelectorAll('[data-fx]')].map(parseFx), shown: null };
+  const frame = root?.querySelector('[data-player]');
+  if (!frame) return () => {};
+  const canvas = frame.querySelector('.jx-canvas');
+  const big = frame.querySelector('[data-big]');
+  const toggle = frame.querySelector('[data-toggle]');
+  const seek = frame.querySelector('[data-seek]');
+  const time = frame.querySelector('[data-time]');
+  const captions = [...frame.querySelectorAll('[data-shot-caption]')].map((el) => ({ el, words: [...el.querySelectorAll('.jx-word')] }));
+  const marks = [...frame.querySelectorAll('[data-callout]')].map((el) => {
+    const [a, b] = el.dataset.win.split(' ').map(Number);
+    return { el, name: el.dataset.callout, shot: Number(el.dataset.shot), a, b };
   });
-  const chips = [...root.querySelectorAll('[data-rail]')].map((el) => ({ el, scenes: SCENES.map((s, i) => (s.algos.includes(el.dataset.rail) ? i : -1)).filter((i) => i >= 0) }));
-  const steps = [...root.querySelectorAll('[data-goto]')];
-  const arts = reduced ? [] : [...root.querySelectorAll('.jr-gloss-art')];
+  const chapterButtons = [...root.querySelectorAll('[data-chapter]')];
 
-  const viewport = () => {
-    if (isWindow) return { top: 0, height: window.innerHeight };
-    const rect = scroller.getBoundingClientRect();
-    return { top: rect.top, height: scroller.clientHeight };
-  };
-  const READ_LINE = 0.55; // a card is "current" once its top passes 55% of the viewport
-  const HOLD = 0.55; // the first 55% of each card is for reading; the stage then moves on
+  let world = null;
+  let failed = false;
+  let disposed = false;
+  let seconds = 0;
+  let playing = false;
+  let last = 0;
+  let raf = 0;
+  let shown = -1;
+  let size = '';
 
-  let lastKey = '';
-  let active = -1;
-  let height = 0;
-  function update() {
-    const vp = viewport();
-    if (vp.height !== height) { height = vp.height; root.style.setProperty('--jvh', `${height}px`); }
-    const line = vp.top + vp.height * READ_LINE;
-    const tops = cards.map((card) => card.getBoundingClientRect().top);
-    let idx = 0;
-    let frac = 0;
-    if (line >= tops[0]) {
-      for (let i = 0; i < n; i += 1) if (tops[i] <= line) idx = i;
-      const next = idx + 1 < n ? tops[idx + 1] : tops[idx] + cards[idx].offsetHeight;
-      frac = clamp01((line - tops[idx]) / Math.max(1, next - tops[idx]));
+  function draw() {
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (world && `${w}x${h}` !== size) { size = `${w}x${h}`; world.resize(w, h); }
+    seconds = Math.min(DURATION, Math.max(0, seconds));
+    const t = Math.min(SHOTS.length - 1e-4, (seconds / DURATION) * SHOTS.length);
+    const s = Math.floor(t);
+    const u = t - s;
+    if (s !== shown) {
+      captions.forEach((c, i) => c.el.toggleAttribute('data-on', i === s));
+      chapterButtons.forEach((b) => b.toggleAttribute('data-current', Number(b.dataset.chapter) === s));
+      root.dataset.shot = SHOTS[s].id;
+      shown = s;
     }
-    let pos = idx + (idx < n - 1 ? smooth(clamp01((frac - HOLD) / (1 - HOLD))) : 0);
-    const local = clamp01(frac / HOLD);
-    if (reduced) pos = Math.round(pos);
-    const current = Math.round(pos);
-    const progressOf = (j) => (reduced ? (j <= current ? 1 : 0) : j < idx ? 1 : j > idx ? 0 : local);
-
-    // Glossary pictures settle as they come up the screen (independent of the stage).
-    for (const art of arts) {
-      const r = art.getBoundingClientRect();
-      const p = clamp01((vp.top + vp.height - r.top) / (vp.height * 0.55));
-      const key = p.toFixed(3);
-      if (art.dataset.p === key) continue;
-      art.dataset.p = key;
-      const e = 1 - smooth(p);
-      art.style.transform = `translateY(${(e * 32).toFixed(1)}px) rotate(${(e * -9).toFixed(2)}deg)`;
-      art.style.opacity = (0.25 + 0.75 * smooth(p)).toFixed(3);
-    }
-
-    const key = `${pos.toFixed(4)}|${local.toFixed(4)}`;
-    if (key === lastKey) return;
-    lastKey = key;
-    const weight = (j) => Math.max(0, 1 - Math.abs(pos - j));
-
-    let m = 0;
-    let s = 0;
-    const focus = { sender: 0, server: 0, recipient: 0 };
-    SCENES.forEach((scene, j) => {
-      const w = weight(j);
-      if (!w) return;
-      m += w * scene.stage.marker;
-      s += w * scene.stage.sealed;
-      for (const f of scene.stage.focus) focus[f] += w;
+    const cap = captions[s];
+    // The poster (before play) shows its caption whole; while playing, words arrive one by one.
+    const poster = frame.dataset.state === 'poster';
+    cap.words.forEach((el, i) => {
+      const k = poster ? 1 : clamp01((u - 0.02 - (i / cap.words.length) * 0.22) / 0.08);
+      el.style.opacity = k >= 1 ? '' : k.toFixed(3);
+      el.style.transform = k >= 1 ? '' : `translateY(${((1 - k) * 0.35).toFixed(3)}em) scale(${(0.92 + 0.08 * k).toFixed(3)})`;
     });
-    const pt = route.getPointAtLength(m * length);
-    marker.setAttribute('transform', `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`);
-    plain.setAttribute('opacity', (1 - s).toFixed(3));
-    sealed.setAttribute('opacity', s.toFixed(3));
-    trail.setAttribute('stroke-dashoffset', (length * (1 - m)).toFixed(1));
-    for (const node of nodes) node.el.setAttribute('opacity', (0.42 + 0.58 * Math.min(1, focus[node.name])).toFixed(3));
-
-    for (const layer of layers) {
-      const o = Math.min(1, layer.scenes.reduce((sum, j) => sum + weight(j), 0));
-      const shown = o > 0.001;
-      if (shown !== layer.shown) { layer.el.setAttribute('visibility', shown ? 'visible' : 'hidden'); layer.shown = shown; }
-      if (!shown) continue;
-      layer.el.setAttribute('opacity', o.toFixed(3));
-      const t = progressOf(layer.owner);
-      for (const fx of layer.fx) applyFx(fx, t);
+    if (world) {
+      world.render(t);
+      for (const m of marks) {
+        const o = m.shot === s ? fade(u, m.a, m.b) : 0;
+        const at = o > 0 ? world.project(m.name) : null;
+        const show = Boolean(at?.visible) && o > 0;
+        m.el.style.opacity = !show ? '0' : o >= 1 ? '1' : o.toFixed(3);
+        if (show) m.el.style.transform = `translate(${Math.round(at.x)}px, ${Math.round(at.y)}px)`;
+      }
     }
-    for (const chip of chips) {
-      const on = Math.min(1, chip.scenes.reduce((sum, j) => sum + weight(j), 0));
-      chip.el.style.opacity = (0.3 + 0.7 * on).toFixed(3);
-      chip.el.toggleAttribute('data-on', on > 0.5);
-    }
-    if (current !== active) {
-      active = current;
-      cards.forEach((card, i) => card.toggleAttribute('data-active', i === current));
-      steps.forEach((step, i) => { if (i === current) step.setAttribute('aria-current', 'step'); else step.removeAttribute('aria-current'); });
-    }
+    seek.value = String(Math.round(seconds * 10));
+    seek.setAttribute('aria-valuetext', `${clock(seconds)} of ${clock(DURATION)}`);
+    time.textContent = `${clock(seconds)} / ${clock(DURATION)}`;
   }
 
-  let frame = 0;
-  const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); }); };
-  const target = isWindow ? window : scroller;
-  target.addEventListener('scroll', schedule, { passive: true });
-  window.addEventListener('resize', schedule);
-  const resize = new ResizeObserver(schedule);
-  resize.observe(root);
+  function setState(state) {
+    frame.dataset.state = state;
+    const icon = state === 'playing' ? PAUSE : state === 'ended' ? REPLAY : PLAY;
+    const label = state === 'playing' ? 'Pause' : state === 'ended' ? 'Replay' : 'Play';
+    toggle.innerHTML = icon;
+    toggle.setAttribute('aria-label', label);
+    big.querySelector('.jx-play').innerHTML = state === 'ended' ? REPLAY : PLAY;
+    big.setAttribute('aria-label', `${label} the video`);
+  }
 
-  // Stepper: scroll so the chosen scene is fully drawn and still being read.
-  const onStep = (event) => {
-    const button = event.target.closest('[data-goto]');
-    if (!button) return;
-    const i = Number(button.dataset.goto);
-    const vp = viewport();
-    const top = cards[i].getBoundingClientRect().top;
-    const next = i + 1 < n ? cards[i + 1].getBoundingClientRect().top : top + cards[i].offsetHeight;
-    const delta = top + (next - top) * HOLD * 0.98 - (vp.top + vp.height * READ_LINE);
-    (isWindow ? window : scroller).scrollBy({ top: delta, behavior: reduced ? 'auto' : 'smooth' });
-    cards[i].querySelector('h3')?.setAttribute('tabindex', '-1');
-    cards[i].querySelector('h3')?.focus({ preventScroll: true });
-  };
-  root.addEventListener('click', onStep);
+  function tick() {
+    raf = 0;
+    if (!playing) return;
+    if (!root.isConnected || document.hidden) { pause(); return; }
+    // One clock (performance.now) for both ends: a frame's own timestamp can predate the click
+    // that started playback, and a negative step once sent the film to "shot -1" and stalled it.
+    const now = performance.now();
+    seconds = Math.min(DURATION, seconds + Math.min(0.1, Math.max(0, now - last) / 1000));
+    last = now;
+    if (seconds >= DURATION) { playing = false; setState('ended'); }
+    else raf = requestAnimationFrame(tick);
+    draw();
+  }
 
-  update();
+  function play() {
+    if (failed) return;
+    if (seconds >= DURATION) seconds = 0;
+    playing = true;
+    setState('playing');
+    last = performance.now();
+    if (!raf) raf = requestAnimationFrame(tick);
+  }
+  function pause() {
+    playing = false;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    if (frame.dataset.state === 'playing') setState('paused');
+  }
+  const flip = () => (playing ? pause() : play());
+
+  big.addEventListener('click', play);
+  toggle.addEventListener('click', flip);
+  canvas.addEventListener('click', flip);
+  seek.addEventListener('input', () => {
+    seconds = Number(seek.value) / 10;
+    if (frame.dataset.state === 'poster' || frame.dataset.state === 'ended') setState('paused');
+    draw();
+  });
+  chapterButtons.forEach((b) => b.addEventListener('click', () => {
+    seconds = Number(b.dataset.chapter) * SHOT_SECONDS;
+    draw();
+    play();
+    frame.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }));
+  // Full screen: the browser's own where it exists; otherwise (iPhone Safari only allows it for
+  // <video>) the frame fills the window instead. Escape leaves either. The app passes `fillOnly`:
+  // it moves this node on every shell re-render, and moving a fullscreen element ends fullscreen.
+  const fullButton = frame.querySelector('[data-full]');
+  const nativeFull = !fillOnly && typeof frame.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
+  const isFull = () => document.fullscreenElement === frame || frame.hasAttribute('data-fill');
+  function syncFull() {
+    const on = isFull();
+    fullButton.innerHTML = on ? SHRINK : EXPAND;
+    fullButton.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+    fullButton.setAttribute('aria-pressed', String(on));
+    document.documentElement.toggleAttribute('data-jx-fill', frame.hasAttribute('data-fill'));
+    if (!playing) draw();
+  }
+  const fill = (on) => { frame.toggleAttribute('data-fill', on); syncFull(); };
+  function setFull(on) {
+    if (on === isFull()) return;
+    if (!on) {
+      if (frame.hasAttribute('data-fill')) fill(false);
+      else document.exitFullscreen?.().catch(() => {});
+      return;
+    }
+    if (nativeFull) frame.requestFullscreen().catch(() => fill(true));
+    else fill(true);
+  }
+  const onEscape = (e) => { if (e.key === 'Escape' && frame.hasAttribute('data-fill')) fill(false); };
+  fullButton.addEventListener('click', () => setFull(!isFull()));
+  canvas.addEventListener('dblclick', () => setFull(!isFull()));
+  document.addEventListener('fullscreenchange', syncFull);
+  document.addEventListener('keydown', onEscape);
+
+  frame.addEventListener('keydown', (e) => {
+    if (e.target === seek) return;
+    if (e.key === ' ' || e.key === 'k') { e.preventDefault(); flip(); }
+    if (e.key === 'f') { e.preventDefault(); setFull(!isFull()); }
+  });
+  const onVisibility = () => { if (document.hidden) pause(); };
+  document.addEventListener('visibilitychange', onVisibility);
+  const resize = new ResizeObserver(() => { if (!playing) draw(); });
+  resize.observe(frame);
+
+  import('./journey-world.js').then(({ createWorld }) => {
+    if (disposed) return;
+    world = createWorld(canvas);
+    root.dataset.film = 'ready';
+    size = '';
+    draw();
+  }).catch(() => {
+    failed = true;
+    root.dataset.film = 'unavailable';
+    frame.querySelector('.jx-fallback').hidden = false;
+    big.hidden = true;
+  });
+
+  draw();
   return () => {
-    cancelAnimationFrame(frame);
-    target.removeEventListener('scroll', schedule);
-    window.removeEventListener('resize', schedule);
+    disposed = true;
+    pause();
+    document.removeEventListener('fullscreenchange', syncFull);
+    document.removeEventListener('keydown', onEscape);
+    if (frame.hasAttribute('data-fill')) { frame.removeAttribute('data-fill'); document.documentElement.removeAttribute('data-jx-fill'); }
+    document.removeEventListener('visibilitychange', onVisibility);
     resize.disconnect();
-    root.removeEventListener('click', onStep);
+    world?.dispose();
+    world = null;
   };
 }

@@ -136,15 +136,12 @@ const logotype = (href = '') => (href ? `<a href="${href}" class="logotype">Quan
 // Signed-out visitors see the landing page; #signin (or any "Open the app" link) shows sign-in.
 let leaveLanding = null;
 // The "How it works" journey inside the app: its node is kept across renderApp() calls (presence and
-// status updates re-render the shell often) so open details and scroll position survive.
-let leaveJourney = null;
+// status updates re-render the shell often) so open details and a playing video survive.
 let journeyNode = null;
 const sitePage = () => (location.hash === '#journey' ? 'journey' : 'home');
 
 function showLanding({ intro = false } = {}) {
   leaveLanding?.();
-  leaveJourney?.();
-  leaveJourney = null;
   const page = sitePage();
   leaveLanding = renderLanding(root, { intro: intro && (!location.hash || location.hash === '#top'), page });
   if (page === 'home' && location.hash && location.hash !== '#top') root.querySelector(location.hash)?.scrollIntoView();
@@ -154,8 +151,6 @@ function showLanding({ intro = false } = {}) {
 function closeLanding() {
   leaveLanding?.();
   leaveLanding = null;
-  leaveJourney?.();
-  leaveJourney = null;
   window.scrollTo(0, 0);
 }
 
@@ -971,8 +966,6 @@ function renderApp() {
   const statusClass = connected ? 'good' : /reconnect|Disconnected|rejected|Could not|Not sent/i.test(state.status) ? 'bad' : 'neutral';
   const online = state.users.filter((user) => user.online).length;
   const nav = [['chat', 'Messages'], ['trace', 'Crypto Trace'], ['journey', 'How it works'], ['benchmark', 'Benchmark Lab'], ['tests', 'Security Tests'], ['account', 'Account']];
-  leaveJourney?.();
-  leaveJourney = null;
   root.innerHTML = `
     <div class="app-shell ${entering ? 'view-enter' : ''}" data-screen="${state.view}">
       <header class="topbar">
@@ -1002,9 +995,10 @@ function renderApp() {
       const holder = document.createElement('div');
       holder.innerHTML = journeyMarkup();
       journeyNode = holder.firstElementChild;
+      // Mounted once: the player keeps its place and its 3D context across shell re-renders.
+      mountJourney(journeyNode, { fillOnly: true });
     }
     journeyHost.append(journeyNode);
-    leaveJourney = mountJourney(journeyNode, { scroller: journeyHost });
   }
   const list = root.querySelector('.contact-list');
   if (list) list.scrollTop = contactScroll;

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ALGORITHMS, LEDGER, SCENES, STATUS } from '../../src/site/journey-content.js';
+import { SHOTS } from '../../src/site/journey-story.js';
 
 const read = (() => {
   const cache = new Map();
@@ -40,8 +41,19 @@ test('scenes only reference real algorithms and real status tags', () => {
   assert.ok(LEDGER.implemented.length && LEDGER.conceptual.length && LEDGER.unverified.length);
 });
 
+test('every plain-language shot of the film rests on a checked scene', () => {
+  const scenes = new Set(SCENES.map((s) => s.id));
+  const backed = new Set();
+  for (const shot of SHOTS) {
+    for (const id of shot.backs ?? []) { assert.ok(scenes.has(id), `${shot.id} backs onto known scene ${id}`); backed.add(id); }
+    assert.ok(shot.chip.split(' ').length <= 7, `${shot.id}: caption stays short`);
+  }
+  for (const id of ['compose', 'handshake', 'ratchet', 'seal', 'relay', 'open']) assert.ok(backed.has(id), `the film covers ${id}`);
+});
+
 test('the explainer never overclaims', () => {
-  const text = JSON.stringify({ ALGORITHMS, SCENES, LEDGER }).toLowerCase();
+  // Disclaimers that negate a word ("…, not unbreakable") are fine; claims are not.
+  const text = JSON.stringify({ ALGORITHMS, SCENES, LEDGER, SHOTS }).toLowerCase().replaceAll('not unbreakable', '');
   for (const banned of ['unbreakable', 'unhackable', 'military-grade', 'guaranteed', '100% secure', 'fully quantum-safe', 'quantum-proof']) {
     assert.ok(!text.includes(banned), `does not claim "${banned}"`);
   }

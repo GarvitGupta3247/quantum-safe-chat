@@ -158,33 +158,49 @@ try {
     await alice.page.waitForSelector('.conversation-header .badge.verified');
   });
 
-  await step('"How it works" tab follows scrolling, survives live re-renders, and chat still works', async () => {
+  await step('"How it works" plays the film in its video frame, keeps its place across live re-renders, and chat still works', async () => {
     await alice.page.click('[data-view="journey"]');
-    await alice.page.waitForSelector('[data-journey-host] [data-journey-root] .jr-scene[data-active]');
+    await alice.page.waitForSelector('[data-journey-host] [data-journey-root][data-film="ready"]', { timeout: 30000 });
+    assert.equal(await alice.page.locator('.jx-chapter').count(), 7, 'the video lists its seven chapters');
     const probe = () => alice.page.evaluate(() => ({
-      top: document.querySelector('[data-journey-host]').scrollTop,
-      active: document.querySelector('.jr-scene[data-active]')?.dataset.scene,
-      marker: document.querySelector('[data-marker]').getAttribute('transform'),
+      state: document.querySelector('[data-player]').dataset.state,
+      shot: document.querySelector('[data-journey-root]').dataset.shot,
+      seek: Number(document.querySelector('[data-seek]').value),
+      canvases: document.querySelectorAll('.jx-canvas').length,
     }));
-    // Scroll the in-app page so the "at the relay" scene (index 8) is being read.
-    await alice.page.evaluate(() => {
-      const host = document.querySelector('[data-journey-host]');
-      const card = document.querySelector('[data-scene="8"]');
-      host.scrollTop += card.getBoundingClientRect().top - host.getBoundingClientRect().top - host.clientHeight * 0.55 + card.offsetHeight * 0.3;
-    });
-    await alice.page.waitForFunction(() => document.querySelector('.jr-scene[data-active]')?.dataset.scene === '8');
+    // Nothing plays until asked.
+    assert.equal((await probe()).state, 'poster');
+    // The "label" chapter jumps there and plays; the server sees the label only.
+    await alice.page.click('.jx-chapter:has-text("label")');
+    await alice.page.waitForFunction(() => Number(document.querySelector('[data-seek]').value) > 245);
+    await alice.page.click('[data-toggle]');
     const before = await probe();
-    assert.equal(before.marker, 'translate(400.0 160.0)', 'the packet sits at the relay');
-    // A message arriving re-renders the app shell; the journey must keep its place.
+    assert.ok(before.state === 'paused' && before.shot === 'label', `paused on the label shot: ${JSON.stringify(before)}`);
+    assert.ok(await alice.page.isVisible('.jx-shot[data-on] .jx-chip:has-text("label")'), 'the label caption is on screen');
+    // A message arriving re-renders the app shell; the player must keep its place.
     await alice.page.evaluate(() => { document.querySelector('.app-shell').dataset.probe = 'old'; });
-    await bob.page.fill('#messageInput', 'while you were reading');
+    await bob.page.fill('#messageInput', 'while you were watching');
     await bob.page.press('#messageInput', 'Enter');
     await alice.page.waitForFunction(() => !document.querySelector('.app-shell[data-probe]'), null, { timeout: 30000 });
     await alice.page.waitForTimeout(300);
     const after = await probe();
-    assert.ok(Math.abs(after.top - before.top) < 2 && after.active === '8', `kept place: ${JSON.stringify({ before, after })}`);
+    assert.deepEqual(after, before, 'kept its place');
+    // Full screen in the app fills the window, survives a re-render, and Escape leaves it.
+    await alice.page.click('[data-full]');
+    const covers = () => alice.page.evaluate(() => {
+      const r = document.querySelector('[data-player]').getBoundingClientRect();
+      const hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+      return r.width >= innerWidth - 1 && r.height >= innerHeight - 1 && Boolean(hit?.closest('[data-player]'));
+    });
+    assert.ok(await covers(), 'full screen covers the window');
+    await bob.page.fill('#messageInput', 'still full screen');
+    await bob.page.press('#messageInput', 'Enter');
+    await alice.page.waitForTimeout(800);
+    assert.ok(await covers(), 'still full screen after a re-render');
+    await alice.page.keyboard.press('Escape');
+    assert.equal(await alice.page.locator('[data-player][data-fill]').count(), 0, 'Escape leaves full screen');
     await alice.page.click('[data-view="chat"]');
-    await alice.page.waitForSelector('.bubble:has-text("while you were reading")', { timeout: 30000 });
+    await alice.page.waitForSelector('.bubble:has-text("while you were watching")', { timeout: 30000 });
   });
 
   await step('in-browser security self-tests all pass', async () => {

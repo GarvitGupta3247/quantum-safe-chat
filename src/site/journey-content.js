@@ -298,7 +298,9 @@ export const LEDGER = {
 
 export const INTRO = {
   eyebrow: 'How it works',
-  title: ['One message,', 'start to finish'],
-  lede: 'Follow a single message from your keyboard to your contact’s screen: which keys are involved, which algorithms run, what crosses the network, and what the server can and cannot see. Scroll at your own pace; the picture moves only when you do.',
+  title: ['Where does', 'your message go?'],
+  lede: 'Press play: one message travels from you to them in 36 seconds. No jargon.',
   honesty: '“Post-quantum” here means the app uses NIST’s standardised ML-KEM-768 and ML-DSA-65 alongside classical algorithms, so an attacker would need to break both. It does not mean unbreakable, and this research prototype has not been independently audited.',
+  // The one line of fine print under the story, for everyone.
+  fineprint: 'A research prototype, not yet independently audited. “Built to resist quantum computers” means harder to break, not unbreakable.',
 };

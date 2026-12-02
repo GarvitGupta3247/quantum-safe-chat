@@ -1,4 +1,4 @@
-# QuantumSafe Chat (v0.6.0)
+# QuantumSafe Chat (v0.7.0)
 
 A research prototype of post-quantum end-to-end encrypted messaging in the browser, with a live
 Crypto Trace, a Benchmark Lab and in-app security tests.
