@@ -124,6 +124,17 @@ try {
     timings.registerBob = await authenticate(bob.page, 'register', 'bob', PW.bob);
   });
 
+  await step('strangers stay hidden until alice sends a contact request and bob accepts it', async () => {
+    assert.equal(await alice.page.locator('[data-user="bob"]').count(), 0, 'bob is not listed before a request');
+    await alice.page.fill('#addContactInput', 'bob');
+    await alice.page.click('#addContactForm button[type="submit"]');
+    await alice.page.waitForSelector('[data-cancel="bob"]');
+    await bob.page.waitForSelector('[data-accept="alice"]');
+    await bob.page.click('[data-accept="alice"]');
+    await bob.page.waitForSelector('[data-user="alice"]');
+    await alice.page.waitForSelector('[data-user="bob"]');
+  });
+
   await step('alice -> bob message is delivered and shown as signature-verified', async () => {
     await alice.page.reload();
     timings.loginAlice = await authenticate(alice.page, 'login', 'alice', PW.alice);

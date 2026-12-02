@@ -115,13 +115,25 @@ export async function connected(client) {
   await waitFor(() => client.connected, { message: 'websocket connection' });
 }
 
-// Registers two (or more) users and connects them.
-export async function setupUsers(base, names = ['alice', 'bob']) {
+// One asks, the other accepts: afterwards each has the other in its encrypted allowlist.
+export async function befriend(a, b) {
+  await a.requestContact(b.username);
+  await b.acceptContact(a.username);
+}
+
+// Registers two (or more) users and connects them. By default every pair is made contacts, since
+// messaging is only possible between accepted contacts; pass { contacts: false } to skip that.
+export async function setupUsers(base, names = ['alice', 'bob'], { contacts = true } = {}) {
   const clients = {};
   for (const name of names) {
     clients[name] = makeClient(base);
     await clients[name].register(name, PASSWORDS[name]);
     await connected(clients[name]);
+  }
+  if (contacts) {
+    for (let i = 0; i < names.length; i += 1) {
+      for (let j = i + 1; j < names.length; j += 1) await befriend(clients[names[i]], clients[names[j]]);
+    }
   }
   return clients;
 }

@@ -8,7 +8,7 @@ import { readStoreFromDisk } from '../../server/app.js';
 import { KEY_STRETCHING } from '../../src/protocol/password.js';
 import { deriveKek, openVault, unwrapDek } from '../../src/protocol/vault.js';
 import { openEnvelope } from '../../src/protocol/envelope.js';
-import { connected, dataDirText, makeClient, networkText, PASSWORDS, sentPackets, startServer, waitFor } from '../helpers.js';
+import { befriend, connected, dataDirText, makeClient, networkText, PASSWORDS, sentPackets, startServer, waitFor } from '../helpers.js';
 
 // Runs the OPAQUE client against the server's own stored record: this is exactly the offline
 // guessing attack available to someone holding the database AND the OPAQUE server setup.
@@ -27,6 +27,7 @@ test('F1: captured normal login traffic + server database do not reveal the vaul
     await connected(alice);
     const bob = makeClient(env.base);
     await bob.register('bob', PASSWORDS.bob);
+    await befriend(alice, bob);
     await bob.logout();
     // "Normal authentication traffic": a fresh login whose every request/response is captured.
     const bobAgain = makeClient(env.base);
@@ -153,6 +154,7 @@ test('password change: old password stops working, the data key rotates, history
     const bob = makeClient(env.base);
     await bob.register('bob', PASSWORDS.bob);
     await connected(bob);
+    await befriend(alice, bob);
     await alice.sendText('bob', 'before password change');
     await waitFor(() => bob.history('alice').length === 1, { message: 'delivery' });
     await bob.idle();
@@ -190,6 +192,7 @@ test('one active device per account; a server rollback of the vault is detected 
     const bob = makeClient(env.base);
     await bob.register('bob', PASSWORDS.bob);
     await connected(bob);
+    await befriend(alice, bob);
     const oldVault = structuredClone(env.server.store.users.alice.vault);
     await alice.sendText('bob', 'advance the vault');
     await waitFor(() => env.server.store.users.alice.vault.version > oldVault.version, { message: 'vault advanced' });

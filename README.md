@@ -40,7 +40,9 @@ npm run dev
 ```
 
 Open two different browsers (or one normal and one private window — only one session per account
-is allowed), create two accounts, select the other user, and send a message. Then open
+is allowed), create two accounts, add the other by username with **Request**, accept the request
+in the other window, then select the contact and send a message. Only accepted contacts can see
+each other or exchange keys and messages (SECURITY.md §2.2a). Then open
 **Safety number** in both windows, compare, and mark the contact verified.
 
 ## Tests

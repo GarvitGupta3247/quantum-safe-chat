@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connected, dataDirText, deliver, makeClient, networkText, nextEvent, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
+import { befriend, connected, dataDirText, deliver, makeClient, networkText, nextEvent, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
 
 test('two independent clients register, exchange messages in both directions, and log in again', async () => {
   const env = await startServer();
@@ -45,6 +45,7 @@ test('offline recipient receives queued messages in order after connecting', asy
     await connected(alice);
     const bob = makeClient(env.base);
     await bob.register('bob', PASSWORDS.bob);
+    await befriend(alice, bob);
     await bob.logout(); // offline
 
     for (let i = 1; i <= 5; i += 1) await alice.sendText('bob', `queued ${i}`);

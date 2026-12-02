@@ -65,6 +65,28 @@ designed and tested to provide, and — just as importantly — what it does not
 * **First-contact cross-check**: a session-establishment message from a never-seen sender must
   carry the same identity that the directory publishes.
 
+### 2.2a Contacts: request and accept
+Two accounts can talk only after one sends a contact request and the other accepts it. It is
+enforced twice, so neither side has to trust the other:
+
+* **On the relay** (`server/app.js`): the request/accept state is a per-pair record holding the two
+  usernames, the state and a timestamp; no keys or content. Until a pair is accepted the relay
+  answers *404* for the other's identity and prekeys (so no session can start and no one-time
+  prekeys can be drained by strangers), refuses to relay packets between them, never delivers
+  anything queued between them, and does not list them or tell either about the other's presence.
+  Unknown and non-contact usernames get the same answer. Removing a contact (or declining or
+  cancelling a request) deletes the record and drops every undelivered packet between the two.
+* **On each device** (`src/protocol/client.js`): the list of people this account asked or accepted
+  is kept in the encrypted vault (`allowed`), which the server cannot read or change. Every incoming
+  packet whose sender is not on that list is dropped *before* any directory lookup, decryption or
+  pinning, and logged as `not_a_contact`; sending to someone not on it is refused locally. If the
+  relay claims someone is a contact who is not on the list, the app shows them as a request to
+  confirm, not as a contact. A dishonest server can therefore withhold or fake request records, but
+  it cannot make a stranger's message appear (`test/integration/contacts.test.js`).
+
+Sending a request reveals whether the username exists, as signing up already does. Requests are
+rate limited (30 per hour per account) and capped (50 waiting per sender, 200 per recipient).
+
 ### 2.3 Session establishment: PQXDH (fixes F4, part 1)
 Signal's PQXDH (revision 3) with X25519, SHA-256 and ML-KEM-768 (`src/protocol/pqxdh.js`):
 `SK = HKDF(0xFF·32 ‖ DH1 ‖ DH2 ‖ DH3 [‖ DH4] ‖ SS_mlkem)`. Prekeys: signed X25519 prekey,
@@ -324,7 +346,7 @@ cookies, metadata, vault ciphertext in transit, and the integrity of the deliver
 End-to-end encryption hides message *content*, not metadata. The server sees: account names and
 creation times; the identity directory; who sends to whom and when (sender is in the signed header
 and authenticated by the socket); queue sizes; ciphertext sizes (padded to 256-byte buckets);
-online presence (broadcast to all logged-in users); IP addresses; login times; vault sizes and
+which accounts are contacts or have a pending request; online presence (sent to accepted contacts only); IP addresses; login times; vault sizes and
 update frequency. Minimisation implemented: ciphertext is deleted as soon as the recipient
 acknowledges it (30-day maximum for undelivered messages) instead of being kept as server-side
 history; no per-message server logging; padding; contact lists and conversation history live only in

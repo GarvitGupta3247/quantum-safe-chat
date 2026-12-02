@@ -45,6 +45,9 @@ export async function createAccountVault(username, { opkCount = 20, pqopkCount =
     identity: { private: privateIdentity, bundle, fp: identityFingerprint(bundle) },
     prekeys: { nextId: 1, spk: [], pqspk: [], opk: {}, pqopk: {} },
     contacts: {},
+    // People this account asked or accepted as contacts: { [username]: { since } }. Kept inside the
+    // encrypted vault, so the relay cannot add anyone to it.
+    allowed: {},
     sessions: {},
     seen: {},
     history: {},

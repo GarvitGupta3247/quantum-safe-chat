@@ -339,8 +339,63 @@ export class ChatClient {
     return computeSafetyNumber(this.#vault.identity.bundle, bundle);
   }
 
+  // ----- contacts -----------------------------------------------------------------------------
+  // The relay keeps the request/accept state, but this device only trusts its own encrypted list
+  // (vault.allowed). A contact the server reports that this account never asked for or accepted is
+  // shown as a request to confirm, never as someone you can already talk to.
+  isAllowed(peer) {
+    return Boolean(this.#vault && Object.hasOwn(this.#vault.allowed, peer));
+  }
+
+  async directory() {
+    const { users = [], incoming = [], outgoing = [] } = await this.#request('/api/users');
+    const contacts = users.filter((user) => this.isAllowed(user.username));
+    const unconfirmed = users.filter((user) => !this.isAllowed(user.username)).map(({ username }) => ({ username, at: null }));
+    return { users: contacts, incoming: [...incoming, ...unconfirmed], outgoing };
+  }
+
   async listUsers() {
-    return (await this.#request('/api/users')).users;
+    return (await this.directory()).users;
+  }
+
+  async #allow(peer, allowed) {
+    await this.#exclusive(async () => {
+      if (allowed === this.isAllowed(peer)) return;
+      const next = { ...this.#vault.allowed };
+      if (allowed) next[peer] = { since: Date.now() };
+      else delete next[peer];
+      this.#vault = { ...this.#vault, allowed: next };
+      await this.#save();
+    });
+    this.#emit('users', {});
+  }
+
+  // Sending a request also allows that person on this side, so their reply is accepted once they agree.
+  async requestContact(peer) {
+    this.#requireSession();
+    const name = String(peer ?? '').trim().toLowerCase();
+    if (name === this.username) throw new Error('That is your own username.');
+    const result = await this.#request('/api/contacts/request', { method: 'POST', body: { username: name } });
+    await this.#allow(name, true);
+    this.#trace('Contact request sent', 'info', result.state === 'accepted' ? `${name} had already asked you; you are now contacts.` : `${name} can message you once they accept.`);
+    return { username: name, state: result.state };
+  }
+
+  async acceptContact(peer) {
+    this.#requireSession();
+    const result = await this.#request('/api/contacts/accept', { method: 'POST', body: { username: peer } });
+    await this.#allow(peer, true);
+    this.#trace('Contact request accepted', 'success', `You and ${peer} can now exchange keys and messages.`);
+    return result;
+  }
+
+  // Declines a request, cancels one you sent, or removes a contact. This device stops accepting their
+  // messages first, so a server that ignores the removal still cannot deliver anything from them.
+  async removeContact(peer) {
+    this.#requireSession();
+    await this.#allow(peer, false);
+    await this.#request('/api/contacts/remove', { method: 'POST', body: { username: peer } });
+    this.#trace('Contact removed', 'info', `Messages from ${peer} are no longer accepted on this account.`);
   }
 
   // ----- identity management ------------------------------------------------------------------
@@ -394,6 +449,7 @@ export class ChatClient {
   // ----- messaging ----------------------------------------------------------------------------
   async sendText(peer, text) {
     this.#requireSession();
+    if (!this.isAllowed(peer)) throw new ProtocolError('not_a_contact', `${peer} is not one of your contacts. Send a contact request first.`);
     return this.#exclusive(async () => {
       let prekeys = null;
       if (needsPrekeys(this.#vault, peer)) {
@@ -461,6 +517,10 @@ export class ChatClient {
     for (const { qid, packet } of items) {
       const started = performance.now();
       try {
+        // Before any key lookup or decryption: only people this account itself accepted get through,
+        // whatever the relay delivers. Nothing is quarantined, because a stranger has no claim to.
+        const claimed = packet?.h?.from;
+        if (typeof claimed !== 'string' || !this.isAllowed(claimed)) throw new ProtocolError('not_a_contact', 'Sender is not one of your contacts; the packet was dropped unread.');
         await this.#crossCheckFirstContact(packet);
         const { vault, message } = await openEnvelope(this.#vault, packet);
         const contact = vault.contacts[message.from];

@@ -681,6 +681,12 @@ html.intro-lock { overflow: hidden; }
 .presence { width: var(--spacing-8); height: var(--spacing-8); border-radius: var(--radius-circle); background-color: var(--color-hairline-black); }
 .presence.online { background-color: var(--color-signal-orange); }
 .unread-count { display: grid; place-items: center; min-width: var(--spacing-24); height: var(--spacing-24); padding-inline: var(--spacing-8); border-radius: var(--radius-pill); background-color: var(--color-signal-orange); font-size: var(--text-12); font-weight: 500; }
+.add-contact { padding-right: var(--spacing-4); }
+.add-contact svg { stroke: var(--color-signal-orange); }
+.request-group { display: flex; flex-direction: column; gap: var(--spacing-4); padding-bottom: var(--spacing-8); margin-bottom: var(--spacing-4); border-bottom: 0.8px solid var(--color-hairline-black); }
+.request-group .eyebrow { padding: var(--spacing-8) var(--spacing-8) 0; }
+.request-row { display: flex; align-items: center; gap: var(--spacing-12); padding: var(--spacing-8); border-radius: var(--radius-card); background-color: var(--color-cream); }
+.request-actions { display: flex; flex-shrink: 0; gap: var(--spacing-4); }
 .sidebar-empty { padding: var(--spacing-24) var(--spacing-8); font-size: var(--text-14); line-height: 1.4; color: var(--color-ember-ink); }
 .sidebar-footer { display: flex; align-items: center; gap: var(--spacing-12); padding: var(--spacing-12); border-radius: var(--radius-card); background-color: var(--color-cream); font-size: var(--text-14); line-height: 1.2; }
 .sidebar-footer svg { width: var(--spacing-24); height: var(--spacing-24); fill: none; stroke: var(--color-signal-orange); stroke-width: 1.8; }

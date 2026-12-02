@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import * as opaque from '@serenity-kit/opaque';
 import { createAccountVault } from '../../src/protocol/envelope.js';
-import { connected, makeClient, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
+import { befriend, connected, makeClient, PASSWORDS, sentPackets, setupUsers, startServer, waitFor } from '../helpers.js';
 
 const json = (body, headers = {}) => ({ method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
@@ -99,6 +99,7 @@ test('draining one-time prekeys makes a logged-in owner replenish them without l
     const { bob } = await setupUsers(env.base, ['alice', 'bob']);
     const carol = makeClient(env.base);
     await carol.register('carol', PASSWORDS.carol);
+    await befriend(carol, bob); // only contacts may fetch prekeys at all
     const before = env.server.store.users.bob.prekeys.opks.length;
     for (let i = 0; i < before - 5; i += 1) {
       const response = await fetch(`${env.base}/api/users/bob/prekeys`, json({}, { cookie: carol.jar.cookie }));

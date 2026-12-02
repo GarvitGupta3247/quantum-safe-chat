@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAccountVault, planPrekeyMaintenance, SIGNED_PREKEY_ROTATION_MS } from '../../src/protocol/envelope.js';
 import { fitVaultToBudget, generateDek, sealVault, VAULT_PLAINTEXT_BUDGET } from '../../src/protocol/vault.js';
-import { connected, deliver, makeClient, PASSWORDS, startServer } from '../helpers.js';
+import { befriend, connected, deliver, makeClient, PASSWORDS, startServer } from '../helpers.js';
 
 const SERVER_VAULT_CAP_CHARS = 8 * 1024 * 1024; // server/app.js MAX_VAULT_CT_CHARS
 
@@ -71,6 +71,7 @@ test('A2 vault size: a client keeps receiving after its history outgrows the bud
     await bob.register('bob', PASSWORDS.bob);
     await connected(alice);
     await connected(bob);
+    await befriend(alice, bob);
     const big = '中'.repeat(1990); // plus the index and a space: within the 2000-character limit
     let last;
     for (let i = 0; i < 30; i += 1) last = await deliver(bob, alice, `${i} ${big}`);

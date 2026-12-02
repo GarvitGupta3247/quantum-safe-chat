@@ -38,6 +38,8 @@ const MAX_NEW_VAULT_CT_CHARS = 2 * 1024 * 1024; // a fresh vault is ~100 KB
 const PREKEY_LOW_OPKS = 10;
 const PREKEY_LOW_PQOPKS = 5;
 const SPK_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_PENDING_OUT = 50; // contact requests one account can have waiting
+const MAX_PENDING_IN = 200; // contact requests one account can be sent before answering
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const B64URL = /^[A-Za-z0-9_-]+$/;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -72,7 +74,21 @@ export function tlsServerOptions({ key, cert, pqOnly = false }) {
 }
 
 function emptyStore() {
-  return { format: 4, users: Object.create(null), queue: [], accepted: Object.create(null) };
+  return { format: 4, users: Object.create(null), queue: [], accepted: Object.create(null), links: Object.create(null) };
+}
+
+// Contact links: one entry per pair of accounts, keyed by both names in sorted order ('|' cannot
+// occur in a username). { a, b, state: 'pending' | 'accepted', from: requester, at }. Only names
+// and a time: no keys, no message content.
+export const pairKey = (x, y) => (x < y ? `${x}|${y}` : `${y}|${x}`);
+
+function validLink(key, link, users) {
+  if (!link || typeof link !== 'object') return false;
+  const { a, b, state, from, at } = link;
+  if (!validUsername(a) || !validUsername(b) || !(a < b) || key !== pairKey(a, b)) return false;
+  if (!users[a] || !users[b] || !Number.isSafeInteger(at)) return false;
+  if (state === 'accepted') return true;
+  return state === 'pending' && (from === a || from === b);
 }
 
 // Format 4 keeps each encrypted vault blob in its own file (vaults/<user>.v<version>.json) so a
@@ -93,6 +109,9 @@ export function parseStoreObject(parsed) {
     for (const [key, value] of Object.entries(parsed.accepted ?? {})) {
       // Anything in the file is durable, so a write-in-progress marker is dropped.
       if (typeof value?.digest === 'string' && Number.isSafeInteger(value.at)) store.accepted[key] = { digest: value.digest, at: value.at };
+    }
+    for (const [key, link] of Object.entries(parsed.links ?? {})) {
+      if (validLink(key, link, store.users)) store.links[key] = { a: link.a, b: link.b, state: link.state, from: link.state === 'pending' ? link.from : null, at: link.at };
     }
     return store;
   }
@@ -508,7 +527,6 @@ export async function createServer({
     loginSucceeded(req, res, username); // this browser becomes a trusted device for the account
     if (!await persistOr500(res, () => { delete store.users[username]; })) return;
     startSession(username, res);
-    broadcastUsersChanged();
     res.status(201).json({ username, identityFp, vaultVersion: 1 });
   });
 
@@ -634,20 +652,98 @@ export async function createServer({
     res.json({ opks: user.prekeys.opks.length, pqopks: user.prekeys.pqopks.length });
   });
 
+  // ----- Contacts ------------------------------------------------------------------------------
+  // Two accounts can fetch each other's keys, exchange messages and see each other's presence only
+  // after one asked and the other accepted. This is the relay's access control (against spam and
+  // to show strangers less metadata); clients enforce the same rule from their encrypted vaults,
+  // so a dishonest server still cannot push a stranger's messages onto anyone.
+  const linkOf = (x, y) => store.links[pairKey(x, y)] ?? null;
+  const areContacts = (x, y) => x !== y && linkOf(x, y)?.state === 'accepted';
+  const otherSide = (link, username) => (link.a === username ? link.b : link.a);
+  const linksOf = (username) => Object.values(store.links).filter((link) => link.a === username || link.b === username);
+  function notifyUsers(names) {
+    for (const name of new Set(names)) for (const socket of socketsByUser.get(name) ?? []) safeSend(socket, { type: 'users-changed' });
+  }
+  // Presence goes to accepted contacts only (it used to go to every signed-in user).
+  function notifyContacts(username) {
+    notifyUsers(linksOf(username).filter((link) => link.state === 'accepted').map((link) => otherSide(link, username)));
+  }
+
   app.get('/api/users', requireUser, (req, res) => {
-    const users = Object.entries(store.users)
-      .filter(([username]) => username !== req.username)
-      .map(([username, user]) => ({
-        username,
-        online: (socketsByUser.get(username)?.size ?? 0) > 0,
-      }))
-      .sort((a, b) => a.username.localeCompare(b.username));
-    res.json({ users });
+    const me = req.username;
+    const users = [];
+    const incoming = [];
+    const outgoing = [];
+    for (const link of linksOf(me)) {
+      const username = otherSide(link, me);
+      if (link.state === 'accepted') users.push({ username, online: (socketsByUser.get(username)?.size ?? 0) > 0 });
+      else (link.from === me ? outgoing : incoming).push({ username, at: link.at });
+    }
+    const byName = (x, y) => x.username.localeCompare(y.username);
+    res.json({ users: users.sort(byName), incoming: incoming.sort(byName), outgoing: outgoing.sort(byName) });
   });
 
+  app.post('/api/contacts/request', smallJson, requireUser, async (req, res) => {
+    const me = req.username;
+    const them = normalUser(req.body?.username);
+    if (!validUsername(them) || them === me) return res.status(400).json({ error: 'Enter someone else’s username.' });
+    if (rateLimited('contact-request', me, 30, 60 * 60 * 1000)) return res.status(429).json({ error: 'Too many contact requests. Try again later.' });
+    // Like registration, this reveals whether a username exists (an accepted limitation of open signup).
+    if (!store.users[them]?.identity) return res.status(404).json({ error: 'No account with that username.' });
+    const key = pairKey(me, them);
+    const existing = store.links[key];
+    if (existing?.state === 'accepted') return res.json({ state: 'accepted' });
+    if (existing?.from === me) return res.json({ state: 'pending' });
+    if (!existing) {
+      const mine = linksOf(me).filter((link) => link.state === 'pending' && link.from === me).length;
+      if (mine >= MAX_PENDING_OUT) return res.status(429).json({ error: 'Too many requests waiting for an answer. Cancel some first.' });
+      const theirs = linksOf(them).filter((link) => link.state === 'pending' && link.from !== them).length;
+      if (theirs >= MAX_PENDING_IN) return res.status(429).json({ error: 'That person has too many requests waiting.' });
+    }
+    // They already asked: asking back is the same as accepting.
+    store.links[key] = existing
+      ? { ...existing, state: 'accepted', from: null, at: Date.now() }
+      : { a: me < them ? me : them, b: me < them ? them : me, state: 'pending', from: me, at: Date.now() };
+    if (!await persistOr500(res, () => { if (existing) store.links[key] = existing; else delete store.links[key]; })) return;
+    notifyUsers([them]);
+    res.status(existing ? 200 : 201).json({ state: store.links[key].state });
+  });
+
+  app.post('/api/contacts/accept', smallJson, requireUser, async (req, res) => {
+    const me = req.username;
+    const them = normalUser(req.body?.username);
+    const key = validUsername(them) && them !== me ? pairKey(me, them) : null;
+    const link = key ? store.links[key] : null;
+    if (link?.state === 'accepted') return res.json({ state: 'accepted' });
+    if (!link || link.from === me) return res.status(404).json({ error: 'No request from that user.' });
+    store.links[key] = { ...link, state: 'accepted', from: null, at: Date.now() };
+    if (!await persistOr500(res, () => { store.links[key] = link; })) return;
+    notifyUsers([them]);
+    res.json({ state: 'accepted' });
+  });
+
+  // Declines an incoming request, cancels an outgoing one, or removes a contact. Anything still
+  // queued between the two is dropped, so a removed contact's undelivered messages never arrive.
+  app.post('/api/contacts/remove', smallJson, requireUser, async (req, res) => {
+    const me = req.username;
+    const them = normalUser(req.body?.username);
+    if (!validUsername(them) || them === me) return res.status(400).json({ error: 'Invalid username.' });
+    const key = pairKey(me, them);
+    const link = store.links[key];
+    if (!link) return res.json({ state: 'none' });
+    const previousQueue = store.queue;
+    delete store.links[key];
+    store.queue = store.queue.filter((item) => !((item.to === me && item.packet?.h?.from === them) || (item.to === them && item.packet?.h?.from === me)));
+    if (!await persistOr500(res, () => { store.links[key] = link; store.queue = previousQueue; })) return;
+    notifyUsers([them]);
+    res.json({ state: 'none' });
+  });
+
+  // Same answer for "no such user" and "not your contact", so strangers learn nothing here.
   app.get('/api/users/:name/identity', requireUser, (req, res) => {
-    const user = store.users[normalUser(req.params.name)];
-    if (!user?.identity) return res.status(404).json({ error: 'No identity published for that user.' });
+    const name = normalUser(req.params.name);
+    const user = store.users[name];
+    if (!user?.identity || !areContacts(req.username, name)) return res.status(404).json({ error: 'No identity published for that user.' });
     res.json({ identity: user.identity });
   });
 
@@ -655,7 +751,7 @@ export async function createServer({
   app.post('/api/users/:name/prekeys', smallJson, requireUser, (req, res) => {
     const name = normalUser(req.params.name);
     const user = store.users[name];
-    if (!user?.identity || name === req.username) return res.status(404).json({ error: 'No prekeys published for that user.' });
+    if (!user?.identity || !areContacts(req.username, name)) return res.status(404).json({ error: 'No prekeys published for that user.' });
     if (rateLimited('prekey-fetch', `${req.username}:${name}`, 20, 60 * 60 * 1000)) return res.status(429).json({ error: 'Too many session starts with this contact.' });
     const opk = user.prekeys.opks.shift() ?? null;
     const pqopk = user.prekeys.pqopks.shift() ?? null;
@@ -673,11 +769,10 @@ export async function createServer({
   function safeSend(socket, message) {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
   }
-  function broadcastUsersChanged() {
-    for (const set of socketsByUser.values()) for (const socket of set) safeSend(socket, { type: 'users-changed' });
-  }
   function deliverQueued(username, socket) {
-    const items = store.queue.filter((item) => item.to === username).map(({ qid, packet }) => ({ qid, packet }));
+    const items = store.queue
+      .filter((item) => item.to === username && areContacts(item.packet?.h?.from, username))
+      .map(({ qid, packet }) => ({ qid, packet }));
     if (items.length) safeSend(socket, { type: 'deliver', items });
   }
   // A socket outlives its HTTP request, so its session must be re-checked, including expiry.
@@ -732,7 +827,7 @@ export async function createServer({
     if (!socketsByUser.has(username)) socketsByUser.set(username, new Set());
     socketsByUser.get(username).add(socket);
     safeSend(socket, { type: 'ready', username });
-    broadcastUsersChanged();
+    notifyContacts(username);
     deliverQueued(username, socket);
     if (prekeysNeedAttention(store.users[username])) safeSend(socket, { type: 'prekeys-low' });
 
@@ -768,7 +863,8 @@ export async function createServer({
       // Routing sanity checks only. Receivers verify signatures; the server is not trusted for this.
       if (packet.h.from !== username) return reject('Sender does not match the authenticated account.');
       const recipient = store.users[packet.h.to];
-      if (!recipient?.identity) return reject('Unknown recipient.');
+      // One answer for unknown and not-a-contact, so the relay does not reveal which names exist.
+      if (!recipient?.identity || !areContacts(username, packet.h.to)) return reject('You can only message accepted contacts.');
       const digest = createHash('sha256').update(serialized).digest('hex');
       const dedupeKey = `${username}:${messageId}`;
       const prior = store.accepted[dedupeKey];
@@ -801,7 +897,7 @@ export async function createServer({
       const set = socketsByUser.get(username);
       set?.delete(socket);
       if (set?.size === 0) socketsByUser.delete(username);
-      broadcastUsersChanged();
+      notifyContacts(username);
     });
   });
 

@@ -20,6 +20,10 @@ const state = {
   client: null,
   me: null,
   users: [],
+  incoming: [], // contact requests waiting for your answer
+  outgoing: [], // requests you sent that are still waiting
+  addContact: '',
+  contactBusy: false,
   active: null,
   draft: '',
   drafts: {},
@@ -115,6 +119,7 @@ const REJECTION_TEXT = {
   malformed: 'was malformed',
   unknown_session: 'referenced an unknown session',
   stale_prekey: 'referenced prekeys that are no longer available',
+  not_a_contact: 'came from someone who is not one of your contacts',
 };
 
 // ----- shared visual pieces ---------------------------------------------------------------------
@@ -125,6 +130,7 @@ const ICONS = {
   key: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="14" r="4"/><path d="M11 11l8-8M16 6l3 3M14 8l2 2"/></svg>',
   shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
   eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>',
   send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/><path d="M11.5 13.5L20 4"/></svg>',
   logout: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/></svg>',
@@ -314,7 +320,7 @@ async function enterChat(client) {
   Object.assign(state, {
     client, me: client.username, view: 'chat', drafts: {}, unread: {}, draft: '', showSafety: false, status: 'Connecting…',
   });
-  state.users = await client.listUsers();
+  Object.assign(state, await client.directory());
   state.active = state.users[0]?.username ?? null;
   client.connect();
   renderApp();
@@ -330,7 +336,7 @@ async function signOut(message = '') {
   await client?.logout().catch(() => {});
   Object.assign(state, {
     search: '', lastView: null, mobilePane: 'list',
-    users: [], active: null, draft: '', drafts: {}, unread: {}, notices: [], cryptoEvents: [], securityTests: [], showSafety: false, view: 'chat',
+    users: [], incoming: [], outgoing: [], addContact: '', contactBusy: false, active: null, draft: '', drafts: {}, unread: {}, notices: [], cryptoEvents: [], securityTests: [], showSafety: false, view: 'chat',
   });
   showAuth(message, me ?? '');
 }
@@ -338,7 +344,12 @@ async function signOut(message = '') {
 async function refreshUsers() {
   if (!state.client) return;
   try {
-    state.users = await state.client.listUsers();
+    Object.assign(state, await state.client.directory());
+    // A removed contact's conversation closes; its history stays in the vault.
+    if (state.active && !state.users.some((user) => user.username === state.active)) {
+      state.active = state.users[0]?.username ?? null;
+      state.mobilePane = 'list';
+    }
     renderApp();
   } catch { /* transient */ }
 }
@@ -458,6 +469,39 @@ const TRUST_COPY = {
   unknown: ['Not contacted', 'The first message pins their identity key.'],
 };
 
+async function contactAction(action, peer, success) {
+  if (state.contactBusy) return;
+  state.contactBusy = true;
+  renderApp();
+  try {
+    const result = await state.client[action](peer);
+    const text = typeof success === 'function' ? success(result) : success;
+    if (text) addNotice(text, 'info');
+  } catch (error) {
+    addNotice(error.message);
+  }
+  state.contactBusy = false;
+  await refreshUsers();
+  renderApp();
+}
+
+function renderContactRequests() {
+  const row = (user, buttons, note) => `
+    <div class="request-row">
+      ${avatar(user.username)}
+      <span class="contact-copy"><strong>${escapeHtml(user.username)}</strong><small>${note}</small></span>
+      <span class="request-actions">${buttons}</span>
+    </div>`;
+  const busy = state.contactBusy ? 'disabled' : '';
+  const incoming = state.incoming.map((user) => row(user,
+    `<button class="pill-button" data-variant="primary" data-size="sm" data-accept="${escapeHtml(user.username)}" type="button" ${busy}>Accept</button><button class="pill-button" data-size="sm" data-decline="${escapeHtml(user.username)}" type="button" ${busy}>Decline</button>`,
+    user.at ? 'Wants to message you' : 'Needs your confirmation')).join('');
+  const outgoing = state.outgoing.map((user) => row(user,
+    `<button class="pill-button" data-size="sm" data-cancel="${escapeHtml(user.username)}" type="button" ${busy}>Cancel</button>`,
+    'Waiting for them to accept')).join('');
+  return `${incoming ? `<div class="request-group"><p class="eyebrow">Requests · ${state.incoming.length}</p>${incoming}</div>` : ''}${outgoing ? `<div class="request-group"><p class="eyebrow">Sent · ${state.outgoing.length}</p>${outgoing}</div>` : ''}`;
+}
+
 function renderInspector(activeUser) {
   const peer = activeUser?.username ?? null;
   const trust = peer ? contactState(peer) : 'unknown';
@@ -485,6 +529,7 @@ function renderInspector(activeUser) {
         <p class="eyebrow">Protocol stack</p>
         <ul class="stack-list">${layers.map(([layer, value]) => `<li><span>${layer}</span><strong>${value}</strong></li>`).join('')}</ul>
       </div>
+      ${peer ? `<div class="inspector-card"><p class="eyebrow">Contact</p><p class="card-note">Only accepted contacts can fetch your keys or message you.</p><button class="pill-button" data-size="sm" data-action="remove-contact" type="button" ${state.contactBusy ? 'disabled' : ''}>Remove ${escapeHtml(peer)}</button></div>` : ''}
       <div class="inspector-card">
         <p class="eyebrow">Live activity · ${state.cryptoEvents.length} events</p>
         <ul class="mini-trace">${recent || '<li class="info"><i></i><span>No operations yet</span></li>'}</ul>
@@ -504,21 +549,23 @@ function renderChatWorkspace() {
     <main class="workspace" data-pane="${state.mobilePane}">
       <aside class="panel sidebar">
         <div class="sidebar-heading"><div><p class="eyebrow">Secure channels</p><h2>Messages</h2></div><span class="count-pill" title="${online} online">${online}<small>/${state.users.length}</small></span></div>
+        <form id="addContactForm" class="search-field add-contact">${ICONS.plus}<input id="addContactInput" type="text" placeholder="Add by username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" value="${escapeHtml(state.addContact)}" aria-label="Username to add as a contact" /><button class="pill-button" data-variant="primary" data-size="sm" type="submit" ${state.contactBusy ? 'disabled' : ''}>Request</button></form>
         <label class="search-field">${ICONS.search}<input id="contactSearch" type="search" placeholder="Search contacts" autocomplete="off" value="${escapeHtml(state.search)}" aria-label="Search contacts" /></label>
         <div class="contact-list">
+          ${renderContactRequests()}
           ${visibleUsers.length ? visibleUsers.map((user) => `
             <button class="contact ${user.username === state.active ? 'selected' : ''}" data-user="${escapeHtml(user.username)}" type="button">
               ${avatar(user.username)}
               <span class="contact-copy"><strong>${escapeHtml(user.username)}</strong><small><i class="presence ${user.online ? 'online' : ''}"></i>${user.online ? 'Online' : 'Offline'} · ${contactBadge(user.username)}</small></span>
               ${state.unread[user.username] ? `<span class="unread-count">${state.unread[user.username]}</span>` : ''}
-            </button>`).join('') : `<div class="sidebar-empty">${state.users.length ? 'No contact matches that search.' : 'No other accounts yet.<br/><br/>Open another browser and create a second account.'}</div>`}
+            </button>`).join('') : `<div class="sidebar-empty">${state.users.length ? 'No contact matches that search.' : 'No contacts yet.<br/><br/>Add someone by their exact username. You can message each other once they accept.'}</div>`}
         </div>
         <div class="sidebar-footer">${ICONS.shield}<div><strong>End-to-end encrypted</strong><small>The relay sees metadata, not content</small></div></div>
       </aside>
       <section class="panel chat-panel">
         <div class="conversation-header">
           <button class="round-button back-button" data-action="back-to-list" type="button" aria-label="Back to contacts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">PQXDH · Double Ratchet</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">No conversation</p><h2>Select a conversation</h2><p class="person-status">Create two accounts to test the prototype</p></div>'}</div>
+          <div class="conversation-person">${activeUser ? `${avatar(activeUser.username, 'large')}<div><p class="eyebrow">PQXDH · Double Ratchet</p><h2>${escapeHtml(activeUser.username)}</h2><p class="person-status"><i class="presence ${activeUser.online ? 'online' : ''}"></i>${activeUser.online ? 'Online' : 'Offline'} ${contactBadge(activeUser.username)}</p></div>` : '<div><p class="eyebrow">No conversation</p><h2>Select a conversation</h2><p class="person-status">Add a contact to start a conversation</p></div>'}</div>
           ${activeUser ? `<button class="pill-button" data-action="toggle-safety" type="button" aria-label="Safety number">${ICONS.fingerprint}<span>Safety number</span></button>` : ''}
         </div>
         <div class="chat-notices">${notices}${renderIdentityPanels(activeUser)}</div>
@@ -865,6 +912,28 @@ function bindView() {
     state.search = event.target.value;
     renderApp();
   });
+  root.querySelector('#addContactInput')?.addEventListener('input', (event) => { state.addContact = event.target.value; });
+  root.querySelector('#addContactForm')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = state.addContact.trim().toLowerCase();
+    if (!name) return;
+    await contactAction('requestContact', name, (result) => {
+      state.addContact = '';
+      return result.state === 'accepted' ? `${result.username} is now a contact.` : `Request sent to ${result.username}. You can message each other once they accept.`;
+    });
+  });
+  root.querySelectorAll('[data-accept]').forEach((button) => button.addEventListener('click', () => {
+    const peer = button.dataset.accept;
+    contactAction('acceptContact', peer, `${peer} is now a contact.`);
+  }));
+  root.querySelectorAll('[data-decline]').forEach((button) => button.addEventListener('click', () => contactAction('removeContact', button.dataset.decline, '')));
+  root.querySelectorAll('[data-cancel]').forEach((button) => button.addEventListener('click', () => contactAction('removeContact', button.dataset.cancel, '')));
+  root.querySelector('[data-action="remove-contact"]')?.addEventListener('click', () => {
+    const peer = state.active;
+    // eslint-disable-next-line no-alert
+    if (!window.confirm(`Remove ${peer}?\n\nNeither of you can message the other until one sends a new request and the other accepts. Your past messages stay on this account.`)) return;
+    contactAction('removeContact', peer, `${peer} was removed from your contacts.`);
+  });
   root.querySelectorAll('[data-user]').forEach((button) => button.addEventListener('click', () => openConversation(button.dataset.user)));
   root.querySelector('[data-action="back-to-list"]')?.addEventListener('click', () => {
     if (state.active) state.drafts[state.active] = state.draft;
@@ -930,6 +999,8 @@ function renderApp() {
   const caret = restoreFocus ? [previousTextarea.selectionStart, previousTextarea.selectionEnd] : null;
   const searchInput = root.querySelector('#contactSearch');
   const restoreSearch = Boolean(searchInput && document.activeElement === searchInput);
+  const addInput = root.querySelector('#addContactInput');
+  const restoreAdd = Boolean(addInput && document.activeElement === addInput);
   const contactScroll = root.querySelector('.contact-list')?.scrollTop ?? 0;
   const pageScroll = root.querySelector('.tool-page')?.scrollTop ?? 0;
   const entering = state.lastView !== state.view;
@@ -980,6 +1051,11 @@ function renderApp() {
     const textarea = root.querySelector('#messageInput');
     textarea?.focus({ preventScroll: true });
     if (textarea && caret) textarea.setSelectionRange(Math.min(caret[0], textarea.value.length), Math.min(caret[1], textarea.value.length));
+  }
+  if (restoreAdd) {
+    const input = root.querySelector('#addContactInput');
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
   }
   if (restoreSearch) {
     const input = root.querySelector('#contactSearch');

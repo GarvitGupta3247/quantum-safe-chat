@@ -114,5 +114,6 @@ export async function openVault(dek, username, version, blob) {
   }
   const vault = JSON.parse(textDecoder.decode(new Uint8Array(plaintext)));
   if (vault?.format !== 'qsc-vault-v1' || vault.username !== username) throw new ProtocolError('vault_open_failed', 'Vault does not belong to this account.');
+  if (!vault.allowed || typeof vault.allowed !== 'object' || Array.isArray(vault.allowed)) vault.allowed = {};
   return vault;
 }
